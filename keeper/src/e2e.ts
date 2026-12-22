@@ -47,7 +47,7 @@ const id = await createMarket(keeper, {
   rules: 'Resolves YES if the BTC / USD feed is strictly above $88,000 at the resolve time, NO otherwise.',
   resolver: { kind: 'chainlink', feed, strike: 88_000n * 10n ** 8n, resolveTime: now + 300 },
   tradingEnds: now + 240,
-  resolveBy: now + 3600,
+  resolveBy: now + 3 * 3600,
   batchSeconds: 10,
 })
 

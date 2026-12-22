@@ -23,7 +23,19 @@ export const LIMITS = {
    * which takes up to an hour. A deadline sooner than this after the read would make the market INVALID.
    */
   feedWaitSeconds: 2 * 3600,
+  /**
+   * The sealed court as deployed: a count can be disputed for a day, a second vote then runs as long as the first (at
+   * least a day), and each count gets an hour to be posted. The contract refuses a market that would not wait for it.
+   */
+  disputeWindowSeconds: 24 * 3600,
+  countGraceSeconds: 3600,
 } as const
+
+/** The earliest deadline the contract accepts for a court market: by then even a disputed count is final. */
+export function courtAnswersBy(votingOpens: number, votingCloses: number): number {
+  const second = Math.max(votingCloses - votingOpens, LIMITS.disputeWindowSeconds)
+  return votingCloses + LIMITS.disputeWindowSeconds + second + 2 * LIMITS.countGraceSeconds
+}
 
 /** The blur of a setting, in USDC units (6 decimals). */
 export const blurOf = (blurBits: number): bigint => 1n << BigInt(blurBits)
@@ -82,14 +94,15 @@ export function validateMarket(input: NewMarketInput, now: number): FieldErrors 
     if (!/^0x[0-9a-fA-F]{40}$/.test(r.feedAddress)) e.feed = 'Pick a price feed.'
     if (r.strike !== 'now' && !(r.strike > 0)) e.strike = 'Enter the price the feed has to be above, or use the price at creation.'
     if (!(r.resolveTime >= input.tradingEnds)) e.resolveTime = 'The price has to be read when trading ends or later.'
-    else if (!(r.resolveTime <= input.resolveBy)) e.resolveTime = 'The price has to be read before the deadline.'
     else if (!(input.resolveBy - r.resolveTime >= LIMITS.feedWaitSeconds)) {
       e.resolveBy = 'Leave at least two hours between reading the price and the deadline: the feed must report once more before the answer can be proved, and that can take up to an hour.'
     }
   } else {
     if (!(r.votingOpens >= input.tradingEnds)) e.votingOpens = 'Voting opens when trading ends or later.'
     if (!(r.votingCloses > r.votingOpens)) e.votingCloses = 'Voting has to close after it opens.'
-    else if (!(r.votingCloses <= input.resolveBy)) e.votingCloses = 'Voting has to close before the deadline.'
+    else if (!(input.resolveBy >= courtAnswersBy(r.votingOpens, r.votingCloses))) {
+      e.resolveBy = 'The deadline has to leave room for a dispute: a day after voting closes to dispute the count, a second vote as long as the first (at least a day), and two hours for the counts.'
+    }
   }
   return e
 }

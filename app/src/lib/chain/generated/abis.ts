@@ -1645,6 +1645,11 @@ export const veiledMarketsAbi = [
   },
   {
     "type": "error",
+    "name": "BadTimes",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "BatchNotReady",
     "inputs": []
   },
@@ -3661,6 +3666,19 @@ export const chainlinkResolverAbi = [
   },
   {
     "type": "function",
+    "name": "ANSWER_GRACE",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "acceptOwnership",
     "inputs": [],
     "outputs": [],
@@ -3713,6 +3731,16 @@ export const chainlinkResolverAbi = [
         "name": "id",
         "type": "bytes32",
         "internalType": "bytes32"
+      },
+      {
+        "name": "decidedFrom",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "answersBy",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "stateMutability": "nonpayable"
@@ -4079,6 +4107,19 @@ export const sealedCourtAbi = [
   },
   {
     "type": "function",
+    "name": "COUNT_GRACE",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "DISPUTE_MULTIPLE",
     "inputs": [],
     "outputs": [
@@ -4106,6 +4147,19 @@ export const sealedCourtAbi = [
   {
     "type": "function",
     "name": "SECOND_VOTE_BONDS",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "STALE_AFTER",
     "inputs": [],
     "outputs": [
       {
@@ -4346,6 +4400,16 @@ export const sealedCourtAbi = [
         "name": "id",
         "type": "bytes32",
         "internalType": "bytes32"
+      },
+      {
+        "name": "decidedFrom",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "answersBy",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "stateMutability": "nonpayable"
@@ -4460,6 +4524,11 @@ export const sealedCourtAbi = [
         "name": "disputeBondTo",
         "type": "uint8",
         "internalType": "uint8"
+      },
+      {
+        "name": "sealedAt",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "stateMutability": "view"
@@ -4613,6 +4682,19 @@ export const sealedCourtAbi = [
       }
     ],
     "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "voidStaleTally",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",

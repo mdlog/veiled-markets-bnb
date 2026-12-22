@@ -50,7 +50,7 @@ export const TRADE_STEPS: { title: string; body: string; visibility: 'public' | 
   },
   {
     title: 'The batch clears at one price',
-    body: 'Orders wait in a batch. When it closes, the contract adds a random order of its own and only then are three totals opened. One price is worked out for everybody in the batch.',
+    body: 'Orders wait in a batch. When it closes, the contract adds a random order of its own and only then are the batch’s totals opened. One price is worked out for everybody in the batch.',
     visibility: 'public',
   },
   {
@@ -65,7 +65,7 @@ export const FAILURES: { failure: string; wayOut: string }[] = [
   { failure: 'You change your mind about an order', wayOut: 'Cancel it while its batch is still open. Everything you put in comes back.' },
   { failure: 'A batch’s totals never come back from decryption', wayOut: 'After one day anyone can void the batch. Every order in it is refunded.' },
   { failure: 'A batch would clear below 0.1% or above 99.9%', wayOut: 'The batch is voided and refunded.' },
-  { failure: 'The noise fund cannot pay for its order', wayOut: 'Nothing is opened. The batch is refunded, and anyone can top the fund up.' },
+  { failure: 'The noise fund cannot pay for its order', wayOut: 'Only zeros are opened. The batch is refunded, and anyone can top the fund up.' },
   { failure: 'The market ends with orders that have not cleared', wayOut: 'They are refunded.' },
   {
     failure: 'A price market’s time has passed and there is no answer yet',

@@ -11,9 +11,9 @@ import {IConfidentialToken} from "../interfaces/IConfidentialToken.sol";
 
 /// @title SealedCourt
 /// @notice Answers a question by a bonded vote whose ballots are encrypted. Each voter posts the same bond and an
-///         encrypted choice: 1 = YES, 2 = NO, anything else = INVALID. Only the three counts are opened, after voting
-///         ends, so nobody can copy an earlier vote or show a buyer how they voted before the count, and no single
-///         ballot is ever opened. Voters on the winning side split the whole pot; the payment is a confidential
+///         encrypted choice: 1 = YES, 2 = NO, anything else = INVALID. Only the YES and NO counts are opened, after voting
+///         ends, so nobody can copy an earlier vote, and no single ballot is ever opened. Ballots are secret, not
+///         receipt-free: a voter can read their own ballot back and can choose to let somebody else read it. Voters on the winning side split the whole pot; the payment is a confidential
 ///         transfer, so who won is not visible either.
 ///
 ///         A count is not the last word at once. For `disputeWindow` after it, anyone can dispute it by posting a
@@ -34,6 +34,11 @@ contract SealedCourt is IResolver, ZamaBscConfig, ReentrancyGuardTransient {
     uint64 public constant DISPUTE_MULTIPLE = 2;
     uint64 public constant SECOND_VOTE_BONDS = 2;
     uint64 public constant MIN_DISPUTE_WINDOW = 1 hours;
+    /// @notice When the counts of a sealed tally have not been posted for this long, anyone can end the vote as
+    ///         undecided, so that bonds are never locked behind a decryption that does not come.
+    uint64 public constant STALE_AFTER = 1 days;
+    /// @notice The time a count is given to be posted, in what a market is told to wait for.
+    uint64 public constant COUNT_GRACE = 1 hours;
 
     // Where a dispute bond ends up.
     uint8 internal constant BOND_HELD = 0;
@@ -63,6 +68,7 @@ contract SealedCourt is IResolver, ZamaBscConfig, ReentrancyGuardTransient {
         address disputer;
         uint64 disputeBond;
         uint8 disputeBondTo;
+        uint64 sealedAt; // when the counts were made decryptable
     }
 
     IERC20 public immutable usdc;
@@ -123,7 +129,11 @@ contract SealedCourt is IResolver, ZamaBscConfig, ReentrancyGuardTransient {
     }
 
     /// @param data abi.encode(uint64 opens, uint64 closes): the voting window
-    function open(bytes calldata data) external returns (bytes32 id) {
+    /// @return id the question's id
+    /// @return decidedFrom when voting opens: a market must stop trading by then
+    /// @return answersBy when the answer is final at the latest if the count is disputed at the last moment: the
+    ///         dispute window, a second vote, and an hour for each of the two counts to be posted
+    function open(bytes calldata data) external returns (bytes32 id, uint64 decidedFrom, uint64 answersBy) {
         (uint64 opens, uint64 closes) = abi.decode(data, (uint64, uint64));
         if (opens < block.timestamp || closes <= opens) revert BadParams();
         id = bytes32(++count);
@@ -132,6 +142,7 @@ contract SealedCourt is IResolver, ZamaBscConfig, ReentrancyGuardTransient {
         q.closes = closes;
         q.bond = bond;
         emit QuestionOpened(id, opens, closes);
+        return (id, opens, closes + disputeWindow + _secondLength(opens, closes) + 2 * COUNT_GRACE);
     }
 
     /// @notice Adds plain USDC to the pot that winning voters split.
@@ -181,6 +192,7 @@ contract SealedCourt is IResolver, ZamaBscConfig, ReentrancyGuardTransient {
             return;
         }
         q.tallySealed = true;
+        q.sealedAt = uint64(block.timestamp);
         FHE.makePubliclyDecryptable(q.yes);
         FHE.makePubliclyDecryptable(q.no);
         emit TallySealed(id, FHE.toBytes32(q.yes), FHE.toBytes32(q.no));
@@ -216,6 +228,20 @@ contract SealedCourt is IResolver, ZamaBscConfig, ReentrancyGuardTransient {
         if (q.parent != 0) _settleSecond(id, q);
     }
 
+    /// @notice Ends a vote as undecided when its counts have been decryptable for `STALE_AFTER` and nobody could post
+    ///         them: bonds and rewards go back, as after a tie. A first vote can then still be disputed.
+    function voidStaleTally(bytes32 id) external nonReentrant {
+        Question storage q = _question(id);
+        if (!q.tallySealed) revert TallyNotSealed();
+        if (q.outcome != 0) revert AlreadyDone();
+        if (block.timestamp < q.sealedAt + STALE_AFTER) revert VotingNotOver();
+        q.outcome = INVALID;
+        q.refunded = true;
+        q.countedAt = uint64(block.timestamp);
+        emit Finalized(id, INVALID, 0, 0, 0, true);
+        if (q.parent != 0) _settleSecond(id, q);
+    }
+
     /// @notice Disputes a first count, within `disputeWindow` of it. The caller posts `disputeBondOf(id)` of plain
     ///         USDC and a second vote opens at once, at twice the bond per voter. Its count is the last word. The
     ///         bond comes back when the outcome changes; otherwise the winners split it.
@@ -229,9 +255,8 @@ contract SealedCourt is IResolver, ZamaBscConfig, ReentrancyGuardTransient {
 
         secondVote = bytes32(++count);
         Question storage c = questions[secondVote];
-        uint64 length = q.closes - q.opens;
         c.opens = uint64(block.timestamp);
-        c.closes = c.opens + (length < disputeWindow ? disputeWindow : length);
+        c.closes = c.opens + _secondLength(q.opens, q.closes);
         c.bond = q.bond * SECOND_VOTE_BONDS;
         c.parent = id;
         q.child = secondVote;
@@ -316,6 +341,12 @@ contract SealedCourt is IResolver, ZamaBscConfig, ReentrancyGuardTransient {
     function _question(bytes32 id) internal view returns (Question storage q) {
         q = questions[id];
         if (q.closes == 0) revert UnknownQuestion();
+    }
+
+    /// @dev A second vote runs as long as the first did, and at least a dispute window.
+    function _secondLength(uint64 opens, uint64 closes) internal view returns (uint64 length) {
+        length = closes - opens;
+        if (length < disputeWindow) length = disputeWindow;
     }
 
     function _isFinal(Question storage q) internal view returns (bool) {

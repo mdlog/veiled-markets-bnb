@@ -32,11 +32,14 @@ and the wallet is copied afterwards.
 1. **Shield.** USDC becomes cUSDC, Zama's official ERC-7984 token on BSC testnet.
 2. **Order.** Every order carries the same four encrypted amounts: buy YES, buy NO, sell YES, sell NO. Usually three
    are zero, and nobody can tell which. An order never reverts on an encrypted condition: a buy the trader cannot pay
-   for, or a sale of shares they do not hold, silently becomes zero.
+   for, or a sale of shares they do not hold, silently becomes zero. Because every order has the same shape, every
+   order needs the same approval: the market contract must be an operator of the trader's cUSDC, even for an order
+   that only sells.
 3. **Batch.** Orders join the market's open batch. Its clock starts with the first order, so others have time to join.
-   Once it is old enough anyone can seal it. The contract then adds the noise fund's own random order and marks three
-   totals for decryption: collateral buying YES, collateral buying NO, and net YES sold (YES sold minus NO sold).
-4. **Clear.** Anyone submits the three totals with the KMS signatures. The contract computes one price for everybody
+   Once it is old enough anyone can seal it. The contract then adds the noise fund's own random order and marks four
+   values for decryption: three totals (collateral buying YES, collateral buying NO, and net YES sold, which is YES
+   sold minus NO sold) and one flag that says whether the fund could pay for its order.
+4. **Clear.** Anyone submits the opened values with the KMS signatures. The contract computes one price for everybody
    and moves the pool.
 5. **Fill.** Anyone can settle filled orders. Shares and cash are computed on ciphertext with public multipliers.
 6. **Redeem.** After resolution winners and losers make the same call; the payout is a confidential transfer, so not
@@ -67,11 +70,17 @@ a random fraction of the shares it holds. Nobody can decrypt its order, its shar
 The fund is an ordinary participant: it pays the batch price and keeps what it buys. The market's creator pays for it
 (six times the blur: `2B` of complete sets and `4B` of cash), trading fees are added to it, and it goes back to the
 creator when the market is over. Because it sells a fraction of what it holds, its holdings stay near what it buys in
-a batch and it does not run dry: in a simulation of 1,500 batches under four price paths (flat at 50%, flat at 10%,
-a trend to 97%, jumps between 20% and 80%), 25 runs each, a fund of `6B` never failed to pay for its order.
+a batch.
 
-If it ever cannot pay, the batch's totals are replaced by zeros before they are opened and the batch is refunded.
-Totals without noise are never decrypted.
+What it cannot avoid is a trend. It buys both sides whatever the price, so on a long one-way move it keeps buying the
+side that is losing value: a slow move from 50% to 97% costs it about two of its four blurs of cash. Fees are what
+pay for that. In a test with one trader who moves the price from 50% to 97% in 100 even steps and holds it there for
+100 batches, a fund with the 1% fee never ran short, and a fund with no fee could not pay for its order in about a
+quarter of the batches (`test_known_F7_noiseFund_…`, two tests). Nobody loses money when that happens: those batches
+are refunded until somebody tops the fund up. A market with no fee is allowed, and the create form says what it risks.
+
+If the fund cannot pay, the batch's totals are replaced by zeros before they are opened, the flag says so, and the
+batch is refunded. Totals without noise are never decrypted.
 
 It is a blur, not a proof of anonymity. For a lone order of size `s` in a market with blur `B`, measured by simulation:
 
@@ -87,16 +96,25 @@ It is a blur, not a proof of anonymity. For a lone order of size `s` in a market
 (A coin flip is right 50% of the time. The proven share is about `4·(s/B)²`.) The app shows this next to the order
 form, and a creator who wants large orders hidden picks a larger blur.
 
+The noise order itself stays sealed, but a trader who is alone in a batch can work it out from the opened totals,
+because they know their own order: both buy amounts exactly, the sales as a net. It tells them nothing about anybody
+else.
+
 ## Resolution
 
 A market names its resolver when it is created:
 
 - **Chainlink price.** "BTC above X at time T". Anyone submits the round that was live at `T`; the contract checks that
   the next round is later. No votes, no operator.
-- **Sealed court.** Voters post an equal bond and an encrypted vote (YES, NO or INVALID). Only the counts are opened,
-  when voting ends. Nobody can copy an earlier vote or show a buyer how they voted before the count, and no single
-  ballot is ever opened. The winning side splits the whole pot (all bonds plus any reward) as a confidential transfer,
-  so who won is not visible. Below the quorum, or on a tie, everybody is refunded and the market is INVALID.
+- **Sealed court.** Voters post an equal bond and an encrypted vote (YES, NO or INVALID). Only the YES and NO counts
+  are opened, when voting ends. Nobody can copy an earlier vote, and no single ballot is ever opened. The winning side
+  splits the whole pot (all bonds plus any reward) as a confidential transfer, so who won is not visible. Below the
+  quorum, or on a tie, everybody is refunded and the market is INVALID. Ballots are secret, not receipt-free: a voter
+  can read their own ballot back, and can choose to let somebody else read it, so a vote can be shown to a buyer
+  (`test_known_F6_…`). What stands against bought votes is the bond, the dispute and the second vote's doubled bond.
+- **A count that never comes.** If the counts are not opened within a day of the end of voting, anyone can end the
+  vote as undecided: every bond and the reward go back, and a second vote that ends this way leaves the first count
+  standing.
 - **A count can be disputed.** For 24 hours after a count, anyone can post a bond of twice what the voters bonded
   (at least two quorums' worth, at most a ceiling, so a large vote cannot price a dispute out). That opens a second
   vote at once, at twice the bond per voter, for at least as long as the first. Its count is the last word, and the
@@ -105,12 +123,39 @@ A market names its resolver when it is created:
   not, the winners split it. A second vote that finds no quorum leaves the first count standing. One dispute a
   question: a third vote would only move the same trust assumption again.
 
-INVALID pays YES holders the last price and NO holders the rest.
+**A market's times follow its resolver.** When a market is created, its resolver says from when the answer can be
+known and by when it will have answered. The contract refuses a market that trades past the first (after the price
+is read, or after voting opens) or that gives up before the second (sooner than two hours after the price time, or
+sooner than a disputed count could be final). An order cannot be taken back once trading has ended; its last batch
+still clears. After `resolveBy` anyone can end the market: it takes the resolver's answer if there is one, and only a
+market with no answer becomes INVALID.
+
+**INVALID pays the last cleared price**: YES holders the price, NO holders the rest. Every position is closed at
+the market's own last word. The weakness is that the last order sets that price, and for its sender the move is free
+apart from the fee: every share in a batch is bought at the batch price, and INVALID pays that same price back
+(`test_known_F1_…`). So in a market that ends INVALID, whoever traded last decided how the collateral is split.
+
+We kept the rule because the alternatives are worse. An average of earlier prices, or the opening price, pays
+somebody for causing INVALID: whoever holds the side the average values above the market gains when the market is
+voided, and voiding a court market takes only a tie or a missed quorum. With the last price nobody gains from INVALID
+itself. What limits the weakness is how a market gets there: a creator can no longer build a market that must end
+INVALID (the times rule above). A price market ends INVALID only when no round can be proved by `resolveBy`, which
+is at least two hours after the price time: the feed stopped, its aggregator changed at that moment, or nobody
+submitted the round. A court market ends INVALID only when its voters tie, miss the quorum or vote INVALID, each of
+which anyone can prevent by voting or contest by a dispute.
 
 **A price question waits for the feed.** "The round that was live at `T`" can only be proved once the feed has
 reported again after `T`. Chainlink's feeds on BSC testnet report every 30 seconds to 60 minutes (measured
 2026-12-22), so a price market resolves up to an hour after its time, and the recurring price rounds are hourly, not
 every few minutes. The contract needs no change for a faster feed.
+
+**Around a change of aggregator** (Chainlink numbers them as phases) the check has gaps we have not closed. The last
+round of an old phase cannot be submitted, because it has no next round in its phase: a question whose time falls
+between the old aggregator's last round and the new one's first ends INVALID. And when both aggregators hold a round
+before `T` with the next one after `T`, either is accepted and the first submitter chooses
+(`test_known_F8_chainlink_…`, two tests). Which aggregator the feed pointed at when `T` passed cannot be read from
+round data alone, so a fix needs more than a comparison. A strike of zero ("the price when the market is created")
+takes the feed's latest answer without an age check, so it can be up to an hour old.
 
 ## Evidence pots
 
@@ -154,9 +199,9 @@ transaction.
 | Side, size, buy or sell of an order | Sealed | Sealed | The trader |
 | A trader's shares in a market | Sealed | Sealed | The trader, and anyone the trader shares that snapshot with |
 | Batch totals, with noise | Sealed until the batch closes | Public | Everyone |
-| The noise trader's order and holdings | Sealed | Sealed | Nobody |
+| The noise trader's order and holdings | Sealed | Sealed | Nobody can decrypt them. A trader alone in a batch can compute its order from the totals |
 | Fill and payout amounts | Sealed | Sealed | The trader |
-| A court vote | Sealed | Sealed | The voter |
+| A court vote | Sealed | Sealed | The voter, and anyone the voter chooses to show it to |
 | Court tally | Sealed until voting ends | Public | Everyone |
 
 **Public by design:** the wallet that sent an order, when and to which market; the number of traders in a batch;
@@ -187,13 +232,17 @@ owner at all.
 
 | Failure | Way out |
 |---|---|
-| An order should not trade after all | Cancel it while its batch is open |
+| An order should not trade after all | Cancel it while its batch is open and trading has not ended |
 | Totals never come back from the KMS | After one day anyone voids the batch and it is refunded |
 | Clearing price would leave 0.1%–99.9% | The batch is voided and refunded |
-| The noise fund cannot pay for its order | Nothing is opened; the batch is refunded; anyone can top the fund up |
+| Somebody sends an order large enough to do that on purpose | The batch is refunded, and they can repeat it at no cost: sizes are sealed, so the contract cannot charge the order that caused it. It takes about 500 times the pool's liquidity in one batch. Nobody loses money; that market stops trading while it lasts; resolution, redemption and withdrawals go on. Not solved |
+| One order buys both sides for more than the market's size limit can take again (about 18 billion USDC a side) | It clears, and later batches in that market are refunded as too large. The sender pays the fee on all of it. Resolution and payouts go on. Not solved |
+| The noise fund cannot pay for its order | Only zeros and the flag are opened; the batch is refunded; anyone can top the fund up |
 | The market ends with orders not yet cleared | They are refunded |
-| Resolver never answers | After its grace period anyone cancels the market as INVALID |
+| Resolver never answers, or stops answering | After `resolveBy` anyone ends the market as INVALID. A resolver that reverts or returns nonsense counts as not answering |
+| Resolver answered and nobody told the market | After `resolveBy` the same call takes the answer; before it, `resolve` does |
 | A court's count is wrong | Anyone disputes it within a day; a second vote has the last word |
+| A court's count never comes back from the KMS | After a day anyone ends the vote as undecided; bonds and reward go back |
 | Our keeper is down | Every step is permissionless and the app has the button |
 
 ## Parts
@@ -212,6 +261,43 @@ owner at all.
 
 A market keeps two public counters, `volume` (collateral that bought shares in cleared batches, noise included) and
 `cleared` (batches cleared), so a list of markets never has to scan events.
+
+## Review
+
+Not an external audit: nobody outside the team has checked this code. On 22 December 2026 we ran our own review of
+the markets contract, the pricing library, both resolvers and the lens, by a reader who had not written them. It
+worked on a copy, wrote its own tests, and reported in writing. Its tests are in `contracts/test/Review.t.sol`.
+
+**Found correct.** No path makes the markets contract pay out more than it holds or strand more than rounding dust
+(a few hundred millionths of a USDC after 200 batches), and every rounding goes against the pool or the fill; calls
+out of order revert or do nothing; fills and payouts are readable only by who is paid; a broken resolver cannot lock
+a market (`test_C…`, 25 tests and two fuzz tests).
+
+**Found and fixed.**
+
+- After the deadline, `cancelUnresolved` made a market INVALID even when its resolver had answered. It now takes the
+  answer.
+- A market's times were not tied to its resolver's: trading could go on after a price was known or a vote had
+  opened, a creator could set a deadline the resolver could never meet, and an order could be taken back after
+  trading had ended. See "A market's times follow its resolver" above.
+- Court bonds were locked for good if the counts never came back from the KMS. Anyone can now end such a vote after
+  a day.
+- The lens's feed reader failed as a whole for an address that returned nothing.
+
+**Found and still there.** Each has a test named `test_known_F…` that passes while the limit holds, so this list
+cannot drift from the code.
+
+| Limit | Where it is described |
+|---|---|
+| In a market that ends INVALID, the last order decides how the collateral is split | "INVALID pays the last cleared price", above |
+| One wallet with enough tokens can keep a market from trading, at no cost | "If something stops" |
+| A voter can show their ballot to somebody else | "Sealed court", above |
+| The noise fund runs short on a long one-way trend when the fee is zero | "The noise fund" |
+| The price check has gaps when a feed changes its aggregator | "Around a change of aggregator", above |
+
+The same review measured the encrypted-compute cost of the heaviest calls: settling four orders that use all four
+amounts costs 17.3M of the 20M a transaction may spend (a fifth makes it revert, so the keeper settles four at a
+time), and the deepest chain of dependent operations is 2.6M of the 5M allowed.
 
 ## Not in this version
 

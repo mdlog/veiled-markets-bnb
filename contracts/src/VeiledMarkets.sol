@@ -15,7 +15,7 @@ import {IConfidentialToken} from "./interfaces/IConfidentialToken.sol";
 /// @notice Prediction markets with public prices and sealed orders.
 /// @dev An order is four encrypted amounts (buy YES, buy NO, sell YES, sell NO); which of them is non-zero is not
 ///      visible. Orders join the market's open batch. When a batch is sealed the contract adds a random order of its
-///      own (the noise fund, paid for by the market's creator) and only then lets three totals be decrypted. The batch
+///      own (the noise fund, paid for by the market's creator) and only then lets three totals (and one flag: "the fund could not pay") be decrypted. The batch
 ///      clears at one price computed from those totals (see BatchMath), and every order is filled on ciphertext with
 ///      public multipliers. Positions, fills and payouts stay encrypted to their owner.
 ///
@@ -191,6 +191,7 @@ contract VeiledMarkets is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient 
     error IsPaused();
     error BadParams();
     error ResolverNotAllowed();
+    error BadTimes();
     error RulesChanged();
     error TradingClosed();
     error PreviousOrderClearing();
@@ -258,7 +259,10 @@ contract VeiledMarkets is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient 
         Market storage k = _markets[id];
         k.creator = msg.sender;
         k.resolver = p.resolver;
-        k.questionId = IResolver(p.resolver).open(p.resolverData);
+        // Trading has to end before the answer can be known, and the market has to wait for the resolver.
+        (bytes32 questionId, uint64 decidedFrom, uint64 answersBy) = IResolver(p.resolver).open(p.resolverData);
+        if (p.tradingEnds > decidedFrom || p.resolveBy < answersBy) revert BadTimes();
+        k.questionId = questionId;
         k.rulesHash = keccak256(bytes(p.rules));
         k.tradingEnds = p.tradingEnds;
         k.resolveBy = p.resolveBy;
@@ -390,6 +394,8 @@ contract VeiledMarkets is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient 
         uint32 bId = k.batch;
         Order storage o = _orders[id][trader];
         Batch storage b = _batches[id][bId];
+        // Once trading has ended an order stays in its batch: nobody keeps a free look at the answer.
+        if (block.timestamp >= k.tradingEnds) revert TradingClosed();
         if (o.batch != bId || b.state != BatchState.Open) revert NoOpenOrder();
 
         b.buyYes = _keep(FHE.sub(b.buyYes, o.buyYes), address(this));
@@ -420,7 +426,7 @@ contract VeiledMarkets is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient 
     // Batches
     // ------------------------------------------------------------------------------------------------------------
 
-    /// @notice Seals the open batch: adds the noise fund's random order, asks for the three totals to be decrypted
+    /// @notice Seals the open batch: adds the noise fund's random order, asks for the three totals and the "fund empty" flag to be decrypted
     ///         and opens the next batch. Anyone may call it once the batch is old enough.
     function sealBatch(uint256 id) external nonReentrant {
         Market storage k = _market(id);
@@ -517,17 +523,27 @@ contract VeiledMarkets is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient 
     function resolve(uint256 id) external nonReentrant {
         Market storage k = _market(id);
         if (k.outcome != 0) revert AlreadyResolved();
-        (bool done, uint8 outcome) = IResolver(k.resolver).resultOf(k.questionId);
-        if (!done || outcome < OUTCOME_YES || outcome > OUTCOME_INVALID) revert ResolverNotDone();
+        uint8 outcome = _answer(k);
+        if (outcome == 0) revert ResolverNotDone();
         _finish(id, k, outcome);
     }
 
-    /// @notice Ends a market as INVALID when its resolver has not answered by `resolveBy`.
+    /// @notice Ends a market after `resolveBy`: with the resolver's answer if it has one by now, as INVALID if not.
     function cancelUnresolved(uint256 id) external nonReentrant {
         Market storage k = _market(id);
         if (k.outcome != 0) revert AlreadyResolved();
         if (block.timestamp <= k.resolveBy) revert TooEarly();
-        _finish(id, k, OUTCOME_INVALID);
+        uint8 outcome = _answer(k);
+        _finish(id, k, outcome == 0 ? OUTCOME_INVALID : outcome);
+    }
+
+    /// @dev The resolver's answer, or zero. A resolver that reverts or returns anything else counts as silent, so it
+    ///      cannot keep a market from ending.
+    function _answer(Market storage k) internal view returns (uint8) {
+        (bool ok, bytes memory ret) = k.resolver.staticcall(abi.encodeCall(IResolver.resultOf, (k.questionId)));
+        if (!ok || ret.length != 64) return 0;
+        (uint256 done, uint256 outcome) = abi.decode(ret, (uint256, uint256));
+        return done == 1 && outcome >= OUTCOME_YES && outcome <= OUTCOME_INVALID ? uint8(outcome) : 0;
     }
 
     /// @notice Pays a trader what their shares are worth. Winners and losers make the same call; the amount is a

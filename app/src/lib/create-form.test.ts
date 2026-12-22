@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { NewMarketInput } from '@/lib/api/types'
-import { blurOf, fundingCost, validateMarket } from './create-form'
+import { blurOf, courtAnswersBy, fundingCost, validateMarket } from './create-form'
 
 const NOW = 1_800_000_000
 const USDC = 1_000_000n
@@ -22,7 +22,11 @@ const draft = (over: Partial<NewMarketInput> = {}): NewMarketInput => ({
 describe('validateMarket mirrors the contract’s limits', () => {
   it('accepts a sound draft of either resolver kind', () => {
     expect(validateMarket(draft(), NOW)).toEqual({})
-    expect(validateMarket(draft({ resolver: { kind: 'court', votingOpens: NOW + 86_400, votingCloses: NOW + 2 * 86_400 } }), NOW)).toEqual({})
+    const court = { kind: 'court', votingOpens: NOW + 86_400, votingCloses: NOW + 2 * 86_400 } as const
+    // voting closes on day 2; a day to dispute, a second vote of a day, two hours for the counts
+    expect(courtAnswersBy(court.votingOpens, court.votingCloses)).toBe(NOW + 4 * 86_400 + 7200)
+    expect(validateMarket(draft({ resolveBy: NOW + 4 * 86_400 + 7200, resolver: court }), NOW)).toEqual({})
+    expect(validateMarket(draft({ resolveBy: NOW + 4 * 86_400 + 7199, resolver: court }), NOW).resolveBy).toBeDefined()
     expect(validateMarket(draft({ resolver: { kind: 'chainlink', feedAddress: '0x2514895c72f50D8bd4B4F9b1110F0D6bD2c97526', strike: 'now', resolveTime: NOW + 86_400 } }), NOW)).toEqual({})
   })
 

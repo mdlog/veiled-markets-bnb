@@ -7,7 +7,7 @@ import { tickPots } from './pots.js'
 
 const SEALED = 1
 const CLEARED = 2
-/** A settlement costs about 3.9M HCU per order and a transaction may spend 20M. */
+/** A settlement costs up to 4.33M HCU per order (measured with all four amounts used) and a transaction may spend 20M. */
 const SETTLE_CHUNK = 4
 
 /** Per-market memory, rebuilt from the chain after a restart. */
@@ -151,9 +151,12 @@ async function settleChainlink(ctx: Ctx, question: Hex, now: number) {
 
 const BOND_OWED = 1
 
+/** A count that has been decryptable this long without being posted is given up: the vote ends undecided. */
+const TALLY_STALE_AFTER = 86_400
+
 async function readQuestion(ctx: Ctx, id: Hex) {
   const q = await ctx.court.read.questions([id])
-  return { closes: Number(q[1]), outcome: q[3], tallySealed: q[4], child: q[16], disputeBondTo: q[19] }
+  return { closes: Number(q[1]), outcome: q[3], tallySealed: q[4], child: q[16], disputeBondTo: q[19], sealedAt: Number(q[20]) }
 }
 
 /** Opens and posts the count of one vote once its voting is over. Returns the question as it is afterwards. */
@@ -166,12 +169,20 @@ async function countOne(ctx: Ctx, id: Hex, now: number) {
   }
   if (q.outcome === 0) {
     const [yes, no] = await ctx.court.read.tallyHandles([id])
-    const { clearValues, decryptionProof } = await ctx.sdk.decryption.decryptPublicValues([yes, no], { timeout: DECRYPT_TIMEOUT })
-    const v = clearValues as Record<string, bigint>
+    let opened: Awaited<ReturnType<typeof ctx.sdk.decryption.decryptPublicValues>>
+    try {
+      opened = await ctx.sdk.decryption.decryptPublicValues([yes, no], { timeout: DECRYPT_TIMEOUT })
+    } catch (e) {
+      // The counts never came back: after a day the vote is ended as undecided, so that the bonds are not stuck.
+      if (now < q.sealedAt + TALLY_STALE_AFTER) throw e
+      await mined(ctx, `give up the count of question ${BigInt(id)}`, ctx.court.write.voidStaleTally([id]))
+      return readQuestion(ctx, id)
+    }
+    const v = opened.clearValues as Record<string, bigint>
     await mined(
       ctx,
       `post the count of question ${BigInt(id)} (YES ${v[yes]}, NO ${v[no]})`,
-      ctx.court.write.finalize([id, Number(v[yes]), Number(v[no]), decryptionProof as Hex]),
+      ctx.court.write.finalize([id, Number(v[yes]), Number(v[no]), opened.decryptionProof as Hex]),
     )
     q = await readQuestion(ctx, id)
   }

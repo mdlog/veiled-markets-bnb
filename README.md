@@ -26,7 +26,7 @@ pool, not a market: nobody can read the odds and nobody can trade on news. The p
 - **An order is four encrypted numbers:** collateral to buy YES, collateral to buy NO, YES shares to sell, NO shares
   to sell. Three of them are usually zero. The chain cannot tell which, so side, size and direction are all hidden.
 - **Orders are collected in short batches.** When a batch closes, the contract adds up the ciphertexts, the market's
-  **noise fund** adds a random encrypted order of its own, and only three totals are decrypted, publicly and with a
+  **noise fund** adds a random encrypted order of its own, and only the batch's totals are decrypted, publicly and with a
   proof from Zama's key management network.
 - **The batch clears at one price** that every order in it receives. There is no first or last inside a batch, so
   there is nothing to front-run, and the new price is public the moment the batch clears.
@@ -50,7 +50,7 @@ pool, not a market: nobody can read the odds and nobody can trade on news. The p
 | A trader's shares | Encrypted | Encrypted | The trader, and anyone the trader shares a snapshot with |
 | Fill and payout amounts | Encrypted | Encrypted | The trader |
 | Batch totals (noise included) | Encrypted until the batch closes | Public | Everyone |
-| The noise fund's order, shares and cash | Encrypted | Encrypted | Nobody |
+| The noise fund's order, shares and cash | Encrypted | Encrypted | Nobody (a trader alone in a batch can work its order out from the totals) |
 | A court ballot | Encrypted | Encrypted | The voter |
 | The court's two counts | Encrypted until voting ends | Public | Everyone |
 | A forecast in an evidence pot | Encrypted | Encrypted | Its sender; everyone, if the sender opens it after the cutoff |
@@ -131,7 +131,7 @@ order of zero instead of reverting, so a failed transaction never leaks a balanc
 | `contracts/src/VeiledGovernor.sol` | The owner of the other contracts: a public queue with a delay, and a guardian that can only pause |
 | `contracts/src/EvidencePots.sol` | Sealed, staked forecasts on a market: a public crowd forecast, payment by a scoring rule on ciphertext |
 | `contracts/src/VeiledLens.sol` | Read-only helper: one call per screen |
-| `contracts/test/` | 100 tests: unit, fuzz, stateful solvency fuzzes, measured encrypted-compute cost |
+| `contracts/test/` | 140 tests: unit, fuzz, stateful solvency fuzzes, measured encrypted-compute cost, and the tests of our own review (`Review.t.sol`) |
 | `keeper/` | The service that seals, clears, fills and resolves (TypeScript, viem, Zama SDK) |
 | `app/` | The web app (React, Vite, viem, Zama SDK). Evidence pots are in the contracts and the keeper today; their screens are not built yet |
 | `scripts/local.sh` | A complete local chain in one command |
@@ -161,7 +161,7 @@ On a local node the app's burner wallet is funded by the node, so no browser wal
 ## Tests
 
 ```sh
-(cd contracts && forge test)                # 100 tests; the first build takes a few minutes (via-IR)
+(cd contracts && forge test)                # 140 tests; the first build takes a few minutes (via-IR)
 (cd keeper && npm run e2e)                  # local chain: a price market with an evidence pot, a disputed court market
 (cd app && npm test)                        # components, the privacy meter, the mock's batch engine
 ```

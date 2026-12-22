@@ -525,6 +525,78 @@ contract VeiledMarketsTest is Base {
         markets.sealBatch(id);
     }
 
+    function test_create_refusesTimesItsResolverCannotMeet() public {
+        VeiledMarkets.NewMarket memory p = _params(1000 * ONE, HALF, 100);
+        // the answer can be known a day before trading would end
+        resolver.setTimes(p.tradingEnds - 1 days, p.resolveBy);
+        vm.prank(creator.addr);
+        vm.expectRevert(VeiledMarkets.BadTimes.selector);
+        markets.createMarket(p);
+        // the resolver needs a day longer than the market would wait
+        resolver.setTimes(p.tradingEnds, p.resolveBy + 1 days);
+        vm.prank(creator.addr);
+        vm.expectRevert(VeiledMarkets.BadTimes.selector);
+        markets.createMarket(p);
+
+        resolver.setTimes(p.tradingEnds, p.resolveBy);
+        vm.prank(creator.addr);
+        markets.createMarket(p);
+    }
+
+    function test_cancelOrder_isRefusedOnceTradingHasEnded_andTheOrderTrades() public {
+        uint256 id = _newMarket();
+        _order(alice, id, 100 * ONE, 0, 0, 0);
+        vm.warp(markets.getMarket(id).tradingEnds);
+        // nobody keeps an order they can still take back once the answer may be known
+        vm.prank(alice.addr);
+        vm.expectRevert(VeiledMarkets.TradingClosed.selector);
+        markets.cancelOrder(id);
+        _run(id);
+        assertGt(_yes(id, alice.addr), 0);
+    }
+
+    function test_afterResolveBy_anAnswerThatIsThere_isTaken_notIgnored() public {
+        uint256 id = _newMarket();
+        _order(alice, id, 100 * ONE, 0, 0, 0);
+        _order(bob, id, 0, 100 * ONE, 0, 0);
+        _run(id);
+        uint64 aliceYes = _yes(id, alice.addr);
+        uint64 aliceCash = _cash(alice.addr);
+        uint64 bobCash = _cash(bob.addr);
+
+        // the resolver answered YES, and nobody called resolve() before the deadline
+        resolver.set(markets.getMarket(id).questionId, 1);
+        vm.warp(markets.getMarket(id).resolveBy + 1);
+        vm.prank(bob.addr); // the side that lost cannot turn the answer into INVALID
+        markets.cancelUnresolved(id);
+        assertEq(markets.getMarket(id).outcome, 1);
+        markets.redeem(id, alice.addr);
+        markets.redeem(id, bob.addr);
+        assertEq(_cash(alice.addr), aliceCash + aliceYes);
+        assertEq(_cash(bob.addr), bobCash);
+    }
+
+    function test_aResolverThatRevertsOrAnswersNonsense_cannotKeepAMarketFromEnding() public {
+        BrokenResolver broken = new BrokenResolver();
+        vm.prank(admin.addr);
+        markets.setResolver(address(broken), true);
+        for (uint8 mode; mode < 4; ++mode) {
+            VeiledMarkets.NewMarket memory p = _params(1000 * ONE, HALF, 100);
+            p.resolver = address(broken);
+            vm.prank(creator.addr);
+            uint256 id = markets.createMarket(p);
+            broken.setMode(mode);
+            vm.expectRevert(VeiledMarkets.ResolverNotDone.selector);
+            markets.resolve(id);
+            uint256 snapshot = vm.snapshotState();
+            vm.warp(p.resolveBy + 1);
+            markets.cancelUnresolved(id);
+            assertEq(markets.getMarket(id).outcome, 3);
+            markets.payCreator(id);
+            vm.revertToState(snapshot);
+        }
+    }
+
     function test_invalid_paysBothSidesAtTheLastPrice() public {
         uint256 id = _newMarket();
         _order(alice, id, 100 * ONE, 0, 0, 0);
@@ -660,7 +732,15 @@ contract VeiledMarketsTest is Base {
     function _encode(uint256 id, bytes32 rules, EncryptedInput memory e) internal view returns (bytes memory) {
         return abi.encodeCall(
             markets.placeOrder,
-            (id, rules, e.externalEuint64At(0), e.externalEuint64At(1), e.externalEuint64At(2), e.externalEuint64At(3), e.inputProof())
+            (
+                id,
+                rules,
+                e.externalEuint64At(0),
+                e.externalEuint64At(1),
+                e.externalEuint64At(2),
+                e.externalEuint64At(3),
+                e.inputProof()
+            )
         );
     }
 
@@ -681,5 +761,39 @@ contract VeiledMarketsTest is Base {
         vm.prank(who.addr);
         (bool ok,) = address(markets).call(h.call);
         assertTrue(ok);
+    }
+}
+
+/// @dev A resolver that opens questions and then never gives a usable answer.
+contract BrokenResolver {
+    uint8 public mode;
+    uint256 public count;
+
+    function setMode(uint8 mode_) external {
+        mode = mode_;
+    }
+
+    function open(bytes calldata) external returns (bytes32, uint64, uint64) {
+        return (bytes32(++count), type(uint64).max, 0);
+    }
+
+    fallback() external {
+        if (mode == 0) revert("no");
+        if (mode == 1) return; // nothing at all
+        if (mode == 2) {
+            // "resolved", with an outcome that does not exist
+            assembly {
+                mstore(0, 1)
+                mstore(32, 9)
+                return(0, 64)
+            }
+        }
+        // a word too many
+        assembly {
+            mstore(0, 1)
+            mstore(32, 1)
+            mstore(64, 1)
+            return(0, 96)
+        }
     }
 }

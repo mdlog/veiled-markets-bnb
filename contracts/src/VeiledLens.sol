@@ -190,7 +190,7 @@ contract VeiledLens {
             parent,
             c.secondVote,
             c.disputer,
-            c.disputeBond,
+            c.disputeBond,,
         ) = court.questions(id);
         c.quorum = court.quorum();
         if (parent == 0 && c.counted != 0) {
@@ -279,22 +279,25 @@ contract VeiledLens {
         v.netSell = b.netSell;
     }
 
-    /// @dev A feed that fails to answer shows as empty and never breaks the page.
+    /// @dev A feed that fails to answer shows as empty and never breaks the page. The calls are made by hand and
+    ///      their answers checked before they are decoded: `try` does not catch an answer that cannot be decoded.
     function _feed(address feed)
         internal
         view
         returns (string memory name, uint8 decimals, int256 price, uint64 updatedAt)
     {
-        if (feed.code.length == 0) return (name, decimals, price, updatedAt);
-        try IPriceFeed(feed).description() returns (string memory d) {
-            name = d;
-        } catch {}
-        try IPriceFeed(feed).decimals() returns (uint8 d) {
-            decimals = d;
-        } catch {}
-        try IPriceFeed(feed).latestRoundData() returns (uint80, int256 answer, uint256, uint256 at, uint80) {
-            price = answer;
+        (bool ok, bytes memory ret) = feed.staticcall(abi.encodeCall(IPriceFeed.description, ()));
+        if (ok && ret.length >= 64) {
+            (uint256 offset, uint256 length) = abi.decode(ret, (uint256, uint256));
+            if (offset == 32 && length <= ret.length - 64) name = abi.decode(ret, (string));
+        }
+        (ok, ret) = feed.staticcall(abi.encodeCall(IPriceFeed.decimals, ()));
+        if (ok && ret.length == 32) decimals = uint8(abi.decode(ret, (uint256)));
+        (ok, ret) = feed.staticcall(abi.encodeCall(IPriceFeed.latestRoundData, ()));
+        if (ok && ret.length == 160) {
+            uint256 at;
+            (, price,, at,) = abi.decode(ret, (uint256, int256, uint256, uint256, uint256));
             updatedAt = uint64(at);
-        } catch {}
+        }
     }
 }

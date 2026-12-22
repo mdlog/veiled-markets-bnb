@@ -28,7 +28,8 @@ contract ChainlinkResolverTest is Base {
     }
 
     function _open(int256 strike, uint64 at) internal returns (bytes32) {
-        return chainlink.open(abi.encode(address(feed), strike, at));
+        (bytes32 id,,) = chainlink.open(abi.encode(address(feed), strike, at));
+        return id;
     }
 
     function test_settle_takesTheLastRoundBeforeTheTime() public {
@@ -87,7 +88,7 @@ contract ChainlinkResolverTest is Base {
         p.resolver = address(chainlink);
         p.resolverData = abi.encode(address(feed), int256(0), t0 + 900);
         p.tradingEnds = t0 + 600;
-        p.resolveBy = t0 + 2 hours;
+        p.resolveBy = t0 + 3 hours;
         vm.prank(creator.addr);
         uint256 id = markets.createMarket(p);
 
@@ -110,6 +111,34 @@ contract ChainlinkResolverTest is Base {
         markets.redeem(id, bob.addr);
         assertEq(_cash(alice.addr), aliceCash + aliceYes);
         assertEq(_cash(bob.addr), bobCash);
+    }
+
+    function test_market_mustStopTradingByTheResolveTime_andWaitForTheFeed() public {
+        (, uint64 decidedFrom, uint64 answersBy) = chainlink.open(abi.encode(address(feed), int256(61_000e8), t0 + 900));
+        assertEq(decidedFrom, t0 + 900);
+        assertEq(answersBy, t0 + 900 + 2 hours);
+
+        VeiledMarkets.NewMarket memory p = _params(1000 * ONE, HALF, 100);
+        p.resolver = address(chainlink);
+        p.resolverData = abi.encode(address(feed), int256(61_000e8), t0 + 900);
+
+        // trading that goes on after the price is known
+        p.tradingEnds = t0 + 901;
+        p.resolveBy = t0 + 1 days;
+        vm.prank(creator.addr);
+        vm.expectRevert(VeiledMarkets.BadTimes.selector);
+        markets.createMarket(p);
+
+        // a market that could be cancelled before the feed has reported again
+        p.tradingEnds = t0 + 900;
+        p.resolveBy = t0 + 900 + 2 hours - 1;
+        vm.prank(creator.addr);
+        vm.expectRevert(VeiledMarkets.BadTimes.selector);
+        markets.createMarket(p);
+
+        p.resolveBy = t0 + 900 + 2 hours;
+        vm.prank(creator.addr);
+        markets.createMarket(p);
     }
 }
 
@@ -139,7 +168,8 @@ contract SealedCourtTest is Base {
     }
 
     function _open() internal returns (bytes32) {
-        return court.open(abi.encode(t0 + 100, t0 + 200));
+        (bytes32 id,,) = court.open(abi.encode(t0 + 100, t0 + 200));
+        return id;
     }
 
     function _vote(bytes32 id, Account memory who, uint8 choice) internal {
@@ -460,7 +490,7 @@ contract SealedCourtTest is Base {
         _dispute(second, erin);
 
         // the second vote is open at once, for at least the dispute window, at twice the bond
-        (uint64 opens, uint64 closes,,,,,,,,,,, uint64 bondEach,,, bytes32 parent,,,,) = court.questions(second);
+        (uint64 opens, uint64 closes,,,,,,,,,,, uint64 bondEach,,, bytes32 parent,,,,,) = court.questions(second);
         assertEq(opens, block.timestamp);
         assertEq(closes, block.timestamp + WINDOW, "a first vote of 100 seconds gets a second vote of a full window");
         assertEq(bondEach, 2 * BOND);
@@ -489,7 +519,7 @@ contract SealedCourtTest is Base {
         // a court with a low ceiling: six voters would cost 60, the ceiling is 40
         SealedCourt capped = new SealedCourt(IConfidentialToken(address(token)), BOND, 3, WINDOW, 40 * ONE);
         Account[6] memory all = [alice, bob, carol, mallory, dave, erin];
-        bytes32 big = capped.open(abi.encode(block.timestamp + 100, block.timestamp + 200));
+        (bytes32 big,,) = capped.open(abi.encode(block.timestamp + 100, block.timestamp + 200));
         vm.warp(block.timestamp + 100);
         for (uint256 i; i < all.length; ++i) {
             vm.prank(all[i].addr);
@@ -712,5 +742,105 @@ contract SealedCourtTest is Base {
         assertEq(markets.getMarket(id).outcome, 1);
         markets.redeem(id, alice.addr);
         assertEq(_cash(alice.addr), aliceCash + aliceYes);
+    }
+
+    // ---- what a market is told, and a count that never comes ---------------------------------------------------
+
+    function test_market_mustStopTradingBeforeVotingOpens_andWaitForADispute() public {
+        (, uint64 decidedFrom, uint64 answersBy) = court.open(abi.encode(t0 + 1 days, t0 + 3 days));
+        assertEq(decidedFrom, t0 + 1 days, "voting opens");
+        // voting closes, a day to dispute, a second vote as long as the first, an hour for each count
+        assertEq(answersBy, t0 + 3 days + WINDOW + 2 days + 2 hours);
+
+        VeiledMarkets.NewMarket memory p = _params(1000 * ONE, HALF, 100);
+        p.resolver = address(court);
+        p.resolverData = abi.encode(t0 + 1 days, t0 + 3 days);
+
+        // trading while the voters already vote
+        p.tradingEnds = t0 + 1 days + 1;
+        p.resolveBy = t0 + 30 days;
+        vm.prank(creator.addr);
+        vm.expectRevert(VeiledMarkets.BadTimes.selector);
+        markets.createMarket(p);
+
+        // a market that could be cancelled while a second vote is still running
+        p.tradingEnds = t0 + 1 days;
+        p.resolveBy = answersBy - 1;
+        vm.prank(creator.addr);
+        vm.expectRevert(VeiledMarkets.BadTimes.selector);
+        markets.createMarket(p);
+
+        p.resolveBy = answersBy;
+        vm.prank(creator.addr);
+        markets.createMarket(p);
+    }
+
+    function test_aCountThatNeverComes_isVoidedAfterADay_andEverybodyIsRefunded() public {
+        bytes32 id = _open();
+        vm.prank(carol.addr);
+        court.addReward(id, 10 * ONE);
+        vm.warp(t0 + 100);
+        _vote(id, alice, 1);
+        _vote(id, bob, 1);
+        _vote(id, mallory, 2);
+
+        vm.expectRevert(SealedCourt.TallyNotSealed.selector);
+        court.voidStaleTally(id);
+        vm.warp(t0 + 200);
+        court.sealTally(id);
+        // the decryption network does not answer
+        vm.warp(block.timestamp + 1 days - 1);
+        vm.expectRevert(SealedCourt.VotingNotOver.selector);
+        court.voidStaleTally(id);
+        vm.warp(block.timestamp + 1);
+        court.voidStaleTally(id);
+        vm.expectRevert(SealedCourt.AlreadyDone.selector);
+        court.voidStaleTally(id);
+
+        // undecided, like a tie; a late count changes nothing
+        (bytes32 yes, bytes32 no) = court.tallyHandles(id);
+        (Plaintexts memory pt, bytes memory proof) = decryptPublicWithSignatures(yes, no);
+        vm.expectRevert(SealedCourt.AlreadyDone.selector);
+        court.finalize(id, pt.uint32At(0), pt.uint32At(1), proof);
+
+        vm.warp(block.timestamp + WINDOW);
+        (bool resolved, uint8 outcome) = court.resultOf(id);
+        assertTrue(resolved);
+        assertEq(outcome, 3);
+        Account[3] memory voters = [alice, bob, mallory];
+        for (uint256 i; i < 3; ++i) {
+            uint256 before = usdc.balanceOf(voters[i].addr);
+            court.claim(id, voters[i].addr);
+            assertEq(usdc.balanceOf(voters[i].addr) - before, BOND);
+        }
+        vm.prank(carol.addr);
+        court.reclaimReward(id);
+        _assertPaidOut(0);
+    }
+
+    function test_aSecondCountThatNeverComes_leavesTheFirstCount() public {
+        bytes32 id = _votedYesYesNo();
+        bytes32 second = _dispute(id, carol);
+        _vote(second, dave, 2);
+        _vote(second, erin, 2);
+        _vote(second, mallory, 2);
+        vm.warp(block.timestamp + WINDOW);
+        court.sealTally(second);
+        vm.warp(block.timestamp + 1 days);
+        court.voidStaleTally(second);
+
+        (bool resolved, uint8 outcome) = court.resultOf(id);
+        assertTrue(resolved);
+        assertEq(outcome, 1, "the first count stands");
+        // the second vote's bonds come back; the first vote's winners split their pot and the disputer's bond
+        uint256 before = usdc.balanceOf(dave.addr);
+        court.claim(second, dave.addr);
+        court.claim(second, erin.addr);
+        court.claim(second, mallory.addr);
+        assertEq(usdc.balanceOf(dave.addr) - before, 2 * BOND);
+        uint64[] memory first = _claimAll(id, _list(alice, bob, carol));
+        assertEq(first[0], (3 * BOND + 6 * BOND) / 2);
+        assertEq(first[2], 0);
+        _assertPaidOut(1);
     }
 }

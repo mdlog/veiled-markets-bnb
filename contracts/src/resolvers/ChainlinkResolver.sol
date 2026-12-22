@@ -40,6 +40,10 @@ contract ChainlinkResolver is IResolver, Ownable2Step {
     error RoundAfterTime();
     error NotLastRoundBeforeTime();
 
+    /// @notice A question can be settled once the feed has reported after its time. A market waits this long for
+    ///         that before it can be cancelled as unresolved.
+    uint64 public constant ANSWER_GRACE = 2 hours;
+
     constructor(address owner_, address[] memory feeds) Ownable(owner_) {
         for (uint256 i; i < feeds.length; ++i) {
             feedAllowed[feeds[i]] = true;
@@ -54,7 +58,10 @@ contract ChainlinkResolver is IResolver, Ownable2Step {
 
     /// @param data abi.encode(address feed, int256 strike, uint64 resolveTime). A strike of zero means the feed's
     ///        price now, for "will it be higher than it is now" rounds.
-    function open(bytes calldata data) external returns (bytes32 id) {
+    /// @return id the question's id
+    /// @return decidedFrom the resolve time: a market must stop trading by then
+    /// @return answersBy the resolve time plus `ANSWER_GRACE`, for the feed to report once more
+    function open(bytes calldata data) external returns (bytes32 id, uint64 decidedFrom, uint64 answersBy) {
         (address feed, int256 strike, uint64 resolveTime) = abi.decode(data, (address, int256, uint64));
         if (!feedAllowed[feed]) revert FeedNotAllowed();
         if (resolveTime <= block.timestamp) revert BadTime();
@@ -63,6 +70,7 @@ contract ChainlinkResolver is IResolver, Ownable2Step {
         id = bytes32(++count);
         questions[id] = Question(feed, strike, resolveTime, 0, 0, 0);
         emit QuestionOpened(id, feed, strike, resolveTime);
+        return (id, resolveTime, resolveTime + ANSWER_GRACE);
     }
 
     /// @notice Settles a question with the feed round that was the latest at its resolve time: that round was

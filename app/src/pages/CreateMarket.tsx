@@ -1,12 +1,12 @@
 import { Activity, Info, Scale, Wallet as WalletIcon } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ActionProgress } from '@/components/ActionButton'
 import { AppShell, PageHeading } from '@/components/AppShell'
 import { Button, Notice } from '@/components/ui/kit'
 import { api, type Address, type NewMarketInput } from '@/lib/api'
 import { cn } from '@/lib/cn'
-import { BATCH_CHOICES, BLUR_CHOICES, blurOf, fundingCost, LIMITS, validateMarket, type FieldErrors } from '@/lib/create-form'
+import { BATCH_CHOICES, BLUR_CHOICES, blurOf, courtAnswersBy, fundingCost, LIMITS, validateMarket, type FieldErrors } from '@/lib/create-form'
 import { formatPct, formatSpan, formatUsd, formatUsdc, fromLocalInput, parseAmount, toLocalInput } from '@/lib/format'
 import { BLUR_TABLE } from '@/lib/privacy'
 import { nowSeconds } from '@/lib/time'
@@ -115,6 +115,11 @@ export default function CreateMarket() {
         ? { kind: 'chainlink', feedAddress, strike: strikeNow ? 'now' : Number(strike), resolveTime }
         : { kind: 'court', votingOpens: tradingEnds, votingCloses },
   }
+  // The deadline follows the other times up: the contract refuses a market that would not wait for its resolver.
+  const minResolveBy = kind === 'court' ? courtAnswersBy(tradingEnds, votingCloses) : resolveTime + LIMITS.feedWaitSeconds
+  useEffect(() => {
+    setResolveBy((v) => (v < minResolveBy ? Math.ceil(minResolveBy / HOUR) * HOUR : v))
+  }, [minResolveBy])
   const errors: FieldErrors = validateMarket(input, nowSeconds())
   const show = (key: keyof FieldErrors) => (touched ? errors[key] : undefined)
   const cost = fundingCost(liquidityUnits, blurBits)
@@ -205,7 +210,7 @@ export default function CreateMarket() {
                   {time(resolveTime, setResolveTime, 'read', !!show('resolveTime'))}
                 </Field>
               ) : (
-                <Field label="Voting closes" htmlFor="vclose" error={show('votingCloses') ?? show('votingOpens')} hint="Voting opens when trading ends.">
+                <Field label="Voting closes" htmlFor="vclose" error={show('votingCloses') ?? show('votingOpens')} hint="Voting opens when trading ends. After the count anyone has a day to dispute it; a second vote then has the last word.">
                   {time(votingCloses, setVotingCloses, 'vclose', !!show('votingCloses'))}
                 </Field>
               )}
@@ -234,7 +239,7 @@ export default function CreateMarket() {
                 </>
               )}
 
-              <Field label="Resolve by" htmlFor="by" error={show('resolveBy')} hint="The last moment for an answer. After it, anyone can cancel the market as INVALID and both sides are paid at the last price.">
+              <Field label="Resolve by" htmlFor="by" error={show('resolveBy')} hint={kind === 'court' ? 'The last moment for an answer. It has to leave room for a dispute and a second vote, so the form keeps it at least that late. After it, a market with no answer ends INVALID and both sides are paid at the last price.' : 'The last moment for an answer, at least two hours after the price is read. After it, a market with no answer ends INVALID and both sides are paid at the last price.'}>
                 {time(resolveBy, setResolveBy, 'by', !!show('resolveBy'))}
               </Field>
             </div>
@@ -265,7 +270,7 @@ export default function CreateMarket() {
               <Chips label="Batch length" value={batchSeconds} onChange={setBatchSeconds} options={BATCH_CHOICES.map((c) => ({ value: c.seconds, label: c.label }))} />
             </Field>
 
-            <Field label={`Fee on buys: ${formatPct(feeBps / 10_000, 1)}`} htmlFor="fee" error={show('feeBps')} hint="At most 2%. The fee is charged on buys only, never on sells. It goes to the noise fund, so it comes back to you with the fund when the market ends.">
+            <Field label={`Fee on buys: ${formatPct(feeBps / 10_000, 1)}`} htmlFor="fee" error={show('feeBps')} hint={feeBps === 0 ? 'With no fee nothing refills the noise fund. On a long one-way move of the price it can run short; batches are then refunded until somebody tops it up. Nobody loses money, but the market stops trading.' : 'At most 2%. The fee is charged on buys only, never on sells. It goes to the noise fund, so it comes back to you with the fund when the market ends.'}>
               <input id="fee" type="range" min={0} max={LIMITS.maxFeeBps} step={10} value={feeBps} onChange={(e) => setFeeBps(Number(e.target.value))} className="w-full accent-[#c9a84c]" />
             </Field>
           </Section>

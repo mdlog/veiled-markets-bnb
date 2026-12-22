@@ -59,7 +59,7 @@ const { id } = await core.createMarket(alice, {
   question: 'Will BTC close above its price now?',
   rules: 'YES if the feed is strictly above the strike at the resolve time.',
   tradingEnds: t + 600,
-  resolveBy: t + 7200,
+  resolveBy: t + 3 * 3600,
   batchSeconds: 10,
   feeBps: 100,
   liquidity: 500n * ONE,
@@ -170,7 +170,7 @@ const court = await core.createMarket(alice, {
   question: 'Was the launch on time?',
   rules: 'Voters decide.',
   tradingEnds: t + 100,
-  resolveBy: t + 7200 + disputeWindow,
+  resolveBy: t + 200 + 2 * disputeWindow + 7200, // voting, a dispute window, a second vote, two hours for the counts
   batchSeconds: 10,
   feeBps: 0,
   liquidity: 100n * ONE,

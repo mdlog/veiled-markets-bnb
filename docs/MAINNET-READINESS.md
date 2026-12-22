@@ -18,11 +18,11 @@ design does not have (a zero-knowledge pool, a relayer, an AI judge).
 | C1 | No single party, the team included, can decide a market | Part | No key can name a winner: there is no such function, and the owner is a queue (GOV-2). A price market is decided by a Chainlink round the contract checks. A court market is decided by its voters; one party with three wallets can fill a quorum, and then anyone has a day to dispute it into a second vote (RES-1, RES-4) |
 | C2 | Every settlement can be challenged, and the last word is a vote the program counts | Met for court markets | A count can be disputed for 24 hours with a bond; a second vote at twice the bond is the last word, and the market takes no answer before it: `test_aCount_isNotTheLastWord_untilTheDisputeWindowHasPassed`, `test_market_followsTheLastWord_notTheFirstCount`. A price market has nothing to vote on: the contract checks the feed's round itself |
 | C3 | A reading can be run again, and what it read is kept | Met for price markets | The contract stores the round it accepted; anyone can read the same round from the feed. No AI reads anything |
-| C4 | Money can always leave | Part | No key can pause an exit, and every market ends without one (GOV-7, RES-9). But a market that cannot be decided pays shares at the last price; it does not return what each trader paid (RES-9) |
+| C4 | Money can always leave | Part | No key can pause an exit, and every market ends without one (GOV-7, RES-9). But a market that cannot be decided pays shares at the last price, which the last order sets; it does not return what each trader paid (RES-9) |
 | C5 | Nobody can link a position to a wallet | Different claim | Wallets are public here by design. What is hidden is the side, the size and the direction of every order, and every balance. The table in the README says who can decrypt each value |
 | C6 | Payments for information are computed by the program | Met | Evidence pots: a formula over opened sums and the item's own ciphertext (see "Evidence" below) |
 | C7 | The code and the keys have been checked by people who are not us | Open | No external audit. On testnet the governor's admin and guardian are both the deployer's key |
-| C8 | The venue keeps working when a part fails, and says how well | Part | Every keeper step is public and has a button in the app; each failure has a refund path with a test. No published service targets |
+| C8 | The venue keeps working when a part fails, and says how well | Part | Every keeper step is public and has a button in the app; each failure has a refund path with a test. Two limits: one wallet with enough tokens can keep a market from trading by voiding its batches (payouts are not affected; [the design](DESIGN.md#if-something-stops) says how), and there are no published service targets |
 
 ## Keys and governance
 
@@ -66,14 +66,16 @@ carries over is ZK-6, "the program checks every input itself":
 | RES-4 | A dispute window on every market | Met for court markets | 24 hours after every count (`COURT_DISPUTE_WINDOW`; the contract refuses less than an hour). The dispute bond is twice what the voters bonded, at least twice a quorum's bonds and at most a ceiling of 1,000 USDC: `test_dispute_costsAtLeastAQuorum_andNeverMoreThanTheCeiling`. One dispute a question. Outcomes covered: confirmed, overturned, overturned with nobody right, no quorum in the second vote, a first count that decided nothing; each test ends by checking the court has paid out everything it took |
 | RES-5 to RES-7, RES-10, RES-11 | Repeatable AI readings, stored inputs | Does not apply | No AI resolves a market here |
 | RES-8 | The rules are readable without us | Met | The question and the rules are stored on chain, and an order names the hash of the rules its sender read: `test_order_isBoundToTheRulesTheTraderRead` |
-| RES-9 | Every market ends without a privileged key | Met, with one difference | `cancelUnresolved` after the deadline, `voidStaleBatch`, refunds of uncleared orders, all open to anyone and tested. The difference: an undecided market is INVALID and pays shares at the last price. The Solana standard asks for the principal back. Returning what each trader paid needs an encrypted cost ledger per position, which this version does not keep |
+| RES-9 | Every market ends without a privileged key | Met, with two differences | `cancelUnresolved` after the deadline, `voidStaleBatch`, refunds of uncleared orders, all open to anyone and tested. After the deadline a market takes its resolver's answer if there is one (`test_afterResolveBy_anAnswerThatIsThere_isTaken_notIgnored`); a resolver that reverts or answers nonsense cannot lock it (`test_aResolverThatRevertsOrAnswersNonsense_cannotKeepAMarketFromEnding`); a creator cannot set times under which a market must end INVALID (`test_create_refusesTimesItsResolverCannotMeet`). The differences: an undecided market is INVALID and pays shares at the last price, where the Solana standard asks for the principal back (returning what each trader paid needs an encrypted cost ledger per position, which this version does not keep); and the last order before the end sets that price at the cost of its fee only (`test_known_F1_…`; [why the rule was kept](DESIGN.md#resolution)) |
+| — | A count that never comes back cannot lock bonds | Met | After a day anyone ends the vote as undecided and every bond and the reward go back: `test_aCountThatNeverComes_isVoidedAfterADay_andEverybodyIsRefunded`, `test_aSecondCountThatNeverComes_leavesTheFirstCount` |
+| — | A market's times follow its resolver | Met | Trading ends before the answer can be known and the market waits until a disputed count is final: `test_market_mustStopTradingByTheResolveTime_andWaitForTheFeed`, `test_market_mustStopTradingBeforeVotingOpens_andWaitForADispute`, `test_cancelOrder_isRefusedOnceTradingHasEnded_andTheOrderTrades` |
 | RES-12 | A public record per voter | Part | Votes are events; only the counts are opened, so a voter's record is which markets they voted in and whether they were paid |
 
 ## Oracles
 
 | ID | Requirement | Here | Evidence, or what is missing |
 |---|---|---|---|
-| ORC-1 | One settlement price, proven by the program | Met | `ChainlinkResolver.settle` accepts only the round that was the latest at the resolve time (it reads the next round and checks it is later): `test_settle_takesTheLastRoundBeforeTheTime` |
+| ORC-1 | One settlement price, proven by the program | Met, except at a change of aggregator | `ChainlinkResolver.settle` accepts only the round that was the latest at the resolve time (it reads the next round and checks it is later): `test_settle_takesTheLastRoundBeforeTheTime`. When a feed changes its aggregator around that time, two rounds can qualify or none can (`test_known_F8_chainlink_…`); not closed, see [the design](DESIGN.md#resolution). A strike of zero takes the feed's latest answer with no age check |
 | ORC-2 | A feed is offered only if it updates often enough, measured | Part | Measured on BSC testnet on 22 Dec 2026: gaps of 30 s to 60 min. Price rounds were made hourly for that reason. Mainnet feeds are not measured |
 | ORC-3 | A second source must agree | Open | One feed per question |
 | ORC-4 | A feed changes only under the timelock | Met | `setFeed` belongs to the governor and waits 72 hours: `test_aChange_waitsItsDelay_thenAnyoneCanRunIt`. It cannot touch a question already open |
@@ -124,11 +126,11 @@ Does not apply: a trader signs and sends every transaction. There is no relayer 
 
 | ID | Requirement | Here | Evidence, or what is missing |
 |---|---|---|---|
-| SEC-1 | External audits | Open | None. Tested, fuzzed and reviewed by us only |
+| SEC-1 | External audits | Open | None. Tested, fuzzed and reviewed by us only: [the design](DESIGN.md#review) lists what our own review found, what was fixed and what stays open, and `contracts/test/Review.t.sol` holds its tests |
 | SEC-2 | The audited scope is a commit hash | Open | — |
 | SEC-3 | A bug bounty | Open | — |
 | SEC-4 | Fuzzing and invariant tests in CI | Met | A stateful solvency fuzz and the pricing fuzz tests run in CI on every push (`.github/workflows/ci.yml`) |
-| SEC-7 | A static site with a strict content policy and no third-party script | Part | The app is a static bundle; fonts are bundled, no third-party script. A content security policy header is still to add |
+| SEC-7 | A static site with a strict content policy and no third-party script | Met | The app is a static bundle; fonts are bundled, no third-party script. Its content security policy is one list (`app/csp.mjs`): scripts from the site and WebAssembly only, connections to the chain's RPC endpoints and Zama's relayer only. `app/server.mjs` and `vercel.json` send it, and `app/src/csp.test.ts` fails if either drifts |
 | SEC-8 | Dependencies pinned | Met | A lockfile in each of the three packages; the contracts' dependencies are exact versions |
 | SEC-10 | The launch gate is in the program | Part | The guardian's pause stops new markets, orders and forecasts (`test_pause_stopsNewPotsSubsidyAndForecasts_butNotPayments`); the contracts do not start paused |
 | SEC-12 | An outflow limit | Open | All markets share one contract balance. A bug in one market could reach the others' collateral |

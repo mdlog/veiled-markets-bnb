@@ -24,7 +24,7 @@ Public prices, sealed orders: a prediction market on BNB Chain where everyone se
 
 Veiled Markets is a prediction market on BNB Smart Chain built on Zama's FHEVM. An order is four encrypted amounts, so
 its side, size and direction are hidden. Orders are collected in short batches; a noise fund adds a random encrypted
-order; only three totals are decrypted, and the whole batch clears at one public price. There is nothing to front-run
+order; only the batch's totals are decrypted, and the whole batch clears at one public price. There is nothing to front-run
 inside a batch, the odds stay live, and each trader's shares and payouts remain encrypted to them alone. Markets
 resolve from Chainlink price feeds checked on chain, or by a sealed court of bonded voters whose ballots are encrypted
 and whose counts alone are opened.
@@ -42,7 +42,7 @@ exists to produce.
   proof. An observer cannot tell a buy from a sell or YES from NO. An order the wallet cannot fund becomes an order
   of zero, so even a failure reveals nothing.
 - _Batch clearing._ Orders join a batch of a few seconds. At the close the contract sums the ciphertexts, adds the
-  noise fund's random order (`FHE.randEuint64`), and marks three totals publicly decryptable. Anyone submits the
+  noise fund's random order (`FHE.randEuint64`), and marks three totals and a "fund empty" flag publicly decryptable. Anyone submits the
   decrypted totals with the KMS signatures; the contract verifies them (`FHE.checkSignatures`) and solves a single
   clearing price for the batch.
 - _Encrypted fills._ The batch stores four public multipliers. Each order is filled on ciphertext by multiplying with
@@ -58,7 +58,7 @@ exists to produce.
 **Confidentiality design, in one table.** See the README: for every value, whether it is encrypted while the market
 runs and afterwards, and exactly who can decrypt it. Wallet addresses are public and the app says so.
 
-**Why it is ready to grow.** 100 contract tests including stateful solvency fuzzes and measured encrypted-compute
+**Why it is ready to grow.** 140 contract tests including stateful solvency fuzzes and measured encrypted-compute
 budgets per call; every keeper step is a public function with a button in the app; every failure (keeper down,
 decryption late, noise fund empty, resolver silent) has a refund path that needs no admin; the owner can pause new
 orders but can never block cancelling, redeeming or withdrawing.
@@ -89,12 +89,12 @@ Foundry; TypeScript keeper with viem and `@zama-fhe/sdk`; React and Vite app wit
 | 0:45 | A market page: live price chart, the batch strip counting down | "The odds are public and live. Trading happens in short batches." |
 | 1:00 | Type an amount: the privacy meter moves; submit | "I buy YES. The meter tells me what an observer could infer from an order this size. My browser encrypts four numbers: buy YES, buy NO, sell YES, sell NO. The chain cannot tell which one is not zero." |
 | 1:20 | "What the chain sees" panel: four handles next to the revealed amounts | "On the left, what the chain has: four handles. On the right, what only I can decrypt." |
-| 1:35 | The batch seals; totals appear; one price; the chart moves | "The batch closes. The contract adds a random encrypted order from the market's noise fund, and only three totals are decrypted, with a proof checked on chain. Everyone in the batch gets the same price, so there is nothing to front-run." |
+| 1:35 | The batch seals; totals appear; one price; the chart moves | "The batch closes. The contract adds a random encrypted order from the market's noise fund, and only the batch's totals are decrypted, with a proof checked on chain. Everyone in the batch gets the same price, so there is nothing to front-run." |
 | 1:55 | Position panel: sealed shares, then Reveal | "My shares arrive encrypted. One signature, and I see them. Nobody else can." |
 | 2:10 | The explorer page of that order transaction: only ciphertext | "And this is what the explorer shows of that trade." |
 | 2:20 | A court market: encrypted ballot, the tally opening | "Markets settle without us. A Chainlink feed checked on chain, or a sealed court: bonded voters, encrypted ballots, only the count is opened." |
 | 2:40 | Redeem; unshield | "The market resolves, I redeem, the payout is an encrypted transfer, and I unshield when I choose." |
-| 2:50 | README table "Who can decrypt what"; tests passing | "Every value, and who can read it, is in one table. A hundred tests, a public keeper, a refund path for every failure. Veiled Markets: public prices, sealed orders." |
+| 2:50 | README table "Who can decrypt what"; tests passing | "Every value, and who can read it, is in one table. A hundred and forty tests, a public keeper, a refund path for every failure. Veiled Markets: public prices, sealed orders." |
 
 ## X thread
 
@@ -106,7 +106,7 @@ We built Veiled Markets for the @BNBCHAIN Privacy Hackathon on @zama's FHEVM: pu
 which, so side, size and direction are all hidden.
 
 3/ Orders clear in short batches. The contract sums the ciphertexts, a noise fund adds a random encrypted order, and
-only three totals are decrypted, with KMS signatures verified on chain. One price for everyone in the batch: nothing
+only the batch's totals are decrypted, with KMS signatures verified on chain. One price for everyone in the batch: nothing
 to front-run.
 
 4/ The price stays live and public, because the price is the product. Your shares, fills and payouts stay encrypted,

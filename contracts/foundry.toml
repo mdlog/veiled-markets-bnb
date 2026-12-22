@@ -24,8 +24,8 @@ line_length = 120
 [lint]
 lint_on_build = false
 
-# The test harness adds three switches to the markets contract, which puts it over the 24,576-byte limit;
-# test_realContractFitsTheCodeSizeLimit deploys the real contract and checks its size.
+# The markets contract is close to the 24,576-byte limit (23,873 bytes; the test harness, which adds three switches,
+# 24,402). test_realContractFitsTheCodeSizeLimit deploys the real contract and checks its size.
 [profile.default.rpc_storage_caching]
 chains = "none"
 
