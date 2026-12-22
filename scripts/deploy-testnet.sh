@@ -21,8 +21,11 @@ if [ "${1:-}" != verify ]; then
   [ -r "$KEY_FILE" ] || { echo "no deployer key at $KEY_FILE" >&2; exit 1; }
   key=$(tr -d '[:space:]' < "$KEY_FILE")
   case $key in 0x*) ;; *) key=0x$key ;; esac
+  # The base fee here is 0, and forge would then guess a tip of 1 wei, below what the nodes accept: use the node's price.
+  price=$(cast gas-price --rpc-url "$RPC")
   # --slow: one transaction at a time, each confirmed before the next, so a public endpoint cannot reorder them.
-  DEPLOYER_KEY=$key forge script script/Deploy.s.sol --rpc-url "$RPC" --broadcast --slow
+  DEPLOYER_KEY=$key forge script script/Deploy.s.sol --rpc-url "$RPC" --broadcast --slow \
+    --with-gas-price "$price" --priority-gas-price "$price"
   unset key
   node ../scripts/gen-abi.mjs
 fi

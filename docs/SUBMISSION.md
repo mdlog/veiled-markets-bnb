@@ -107,7 +107,7 @@ Foundry; TypeScript keeper with viem and `@zama-fhe/sdk`; React and Vite app wit
 | 1:35 | The batch seals; totals appear; one price; the chart moves | "The batch closes. The contract adds a random encrypted order from the market's noise fund, and only the batch's totals are decrypted, with a proof checked on chain. Everyone in the batch gets the same price, so there is nothing to front-run." |
 | 1:55 | Position panel: sealed shares, then Reveal | "My shares arrive encrypted. One signature, and I see them. Nobody else can." |
 | 2:05 | The explorer page of that order transaction: only ciphertext | "And this is what the explorer shows of that trade." |
-| 2:10 | The crowd forecast next to the price; sending a sealed forecast | "Next to the price, a second number: the crowd's forecast. Anyone stakes and sends a sealed probability. Nobody can read it or copy it; only the mean is opened, and the outcome pays whoever knew more than the price." |
+| 2:10 | The crowd forecast next to the price; sending a sealed forecast | "Next to the price, a second number: the crowd's forecast. Anyone stakes and sends a sealed probability. Nobody can read it or copy it; only the mean is opened, and the outcome pays whoever knew more than the number the pot started from." |
 | 2:25 | A court market: encrypted ballot, the count, the dispute window | "Markets settle without us. A Chainlink feed checked on chain, or a sealed court: bonded voters, encrypted ballots, only the count is opened, and for a day anyone can dispute it." |
 | 2:40 | Redeem; unshield | "The market resolves, I redeem, the payout is an encrypted transfer, and I unshield when I choose." |
 | 2:50 | The readiness document and the table "Who can decrypt what" | "Every value and who can read it is in one table, and every gap to mainnet is in another. A hundred and sixty-seven contract tests, no owner key, a refund path for every failure. Veiled Markets: public prices, sealed orders." |
@@ -139,8 +139,8 @@ has the last word.
 is opened, next to the price. When the market resolves, the outcome pays whoever knew more than the pot's fixed prior.
 No judge, human or AI.
 
-8/ No owner key. Every setting waits 3 to 7 days in a public queue; a guardian can pause new orders and nothing else.
-Nobody can pause a withdrawal or name a winner.
+8/ No owner key. Every setting waits 3 to 7 days in a public queue; a guardian can pause new orders or cancel a
+queued change, nothing else. Nobody can pause a withdrawal or name a winner.
 
 9/ Honest about the limits: wallet addresses are public. This is confidentiality of positions, not anonymity. It is
 not audited. Every value and who can decrypt it is in one table; every gap to mainnet is in another.
