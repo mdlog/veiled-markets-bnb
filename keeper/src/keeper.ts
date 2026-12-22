@@ -149,32 +149,57 @@ async function settleChainlink(ctx: Ctx, question: Hex, now: number) {
   }
 }
 
-/** Opens the count when voting is over, then pays every voter (a winner's share or an encrypted zero). */
+const BOND_OWED = 1
+
+async function readQuestion(ctx: Ctx, id: Hex) {
+  const q = await ctx.court.read.questions([id])
+  return { closes: Number(q[1]), outcome: q[3], tallySealed: q[4], child: q[16], disputeBondTo: q[19] }
+}
+
+/** Opens and posts the count of one vote once its voting is over. Returns the question as it is afterwards. */
+async function countOne(ctx: Ctx, id: Hex, now: number) {
+  let q = await readQuestion(ctx, id)
+  if (q.outcome !== 0 || now < q.closes) return q
+  if (!q.tallySealed) {
+    await mined(ctx, `seal the count of question ${BigInt(id)}`, ctx.court.write.sealTally([id]))
+    q = await readQuestion(ctx, id)
+  }
+  if (q.outcome === 0) {
+    const [yes, no] = await ctx.court.read.tallyHandles([id])
+    const { clearValues, decryptionProof } = await ctx.sdk.decryption.decryptPublicValues([yes, no], { timeout: DECRYPT_TIMEOUT })
+    const v = clearValues as Record<string, bigint>
+    await mined(
+      ctx,
+      `post the count of question ${BigInt(id)} (YES ${v[yes]}, NO ${v[no]})`,
+      ctx.court.write.finalize([id, Number(v[yes]), Number(v[no]), decryptionProof as Hex]),
+    )
+    q = await readQuestion(ctx, id)
+  }
+  return q
+}
+
+/**
+ * Counts a question, and its second vote if the count was disputed. Once the answer is the last word (the dispute
+ * window has passed, or the second vote is counted) it pays every voter of both votes (a winner's share or an
+ * encrypted zero) and returns a dispute bond that is owed.
+ */
 async function countCourt(ctx: Ctx, question: Hex, now: number) {
-  let q = await ctx.court.read.questions([question])
-  // [opens, closes, voters, outcome, tallySealed, refunded, reward, share, yesVotes, noVotes, yes, no]
-  const closes = Number(q[1])
-  if (q[3] === 0) {
-    if (now < closes) return
-    if (!q[4]) {
-      await mined(ctx, `seal the count of question ${BigInt(question)}`, ctx.court.write.sealTally([question]))
-      q = await ctx.court.read.questions([question])
-    }
-    if (q[3] === 0) {
-      const [yes, no] = await ctx.court.read.tallyHandles([question])
-      const { clearValues, decryptionProof } = await ctx.sdk.decryption.decryptPublicValues([yes, no], { timeout: DECRYPT_TIMEOUT })
-      const v = clearValues as Record<string, bigint>
-      await mined(
-        ctx,
-        `finalize question ${BigInt(question)} (YES ${v[yes]}, NO ${v[no]})`,
-        ctx.court.write.finalize([question, Number(v[yes]), Number(v[no]), decryptionProof as Hex]),
-      )
+  let q = await countOne(ctx, question, now)
+  if (q.outcome === 0) return
+  const disputed = q.child !== ZERO_HANDLE
+  if (disputed) await countOne(ctx, q.child, now)
+  const [final] = await ctx.court.read.resultOf([question])
+  if (!final) return
+  for (const id of disputed ? [question, q.child] : [question]) {
+    for (const voter of await ctx.court.read.votersOf([id])) {
+      if (!(await ctx.court.read.hasClaimed([id, voter]))) {
+        await mined(ctx, `pay voter ${voter} of question ${BigInt(id)}`, ctx.court.write.claim([id, voter]))
+      }
     }
   }
-  for (const voter of await ctx.court.read.votersOf([question])) {
-    if (!(await ctx.court.read.hasClaimed([question, voter]))) {
-      await mined(ctx, `pay voter ${voter}`, ctx.court.write.claim([question, voter]))
-    }
+  q = await readQuestion(ctx, question)
+  if (q.disputeBondTo === BOND_OWED) {
+    await mined(ctx, `return the dispute bond of question ${BigInt(question)}`, ctx.court.write.reclaimDispute([question]))
   }
 }
 

@@ -7,11 +7,16 @@ import {ChainlinkResolver} from "../src/resolvers/ChainlinkResolver.sol";
 import {SealedCourt} from "../src/resolvers/SealedCourt.sol";
 import {VeiledLens} from "../src/VeiledLens.sol";
 import {EvidencePots} from "../src/EvidencePots.sol";
+import {VeiledGovernor} from "../src/VeiledGovernor.sol";
 import {IConfidentialToken} from "../src/interfaces/IConfidentialToken.sol";
 import {MockUSDC, MockCUSDC, MockFeed} from "../test/mocks/Mocks.sol";
 
 /// @notice Deploys the markets, the two resolvers, the lens, the evidence pots and (on a local node only) the mock
-///         tokens and feeds, and writes the addresses to deployments/<chainId>.json.
+///         tokens and feeds, hands every owner power to a governor (a queue with a delay, and a guardian that can
+///         only pause), and writes the addresses to deployments/<chainId>.json.
+///
+///         ADMIN and GUARDIAN name the governor's two keys; both default to the deployer, which is what a testnet
+///         has. On mainnet ADMIN is a multisig and GUARDIAN a separate key.
 ///
 ///         BSC testnet:  forge script script/Deploy.s.sol --rpc-url bsc_testnet --account <keystore> --broadcast
 ///         Local anvil:  forge script script/Deploy.s.sol --rpc-url anvil --private-key <anvil key> --broadcast
@@ -25,9 +30,14 @@ contract Deploy is Script {
 
     uint64 internal constant COURT_BOND = 5e6;
     uint32 internal constant COURT_QUORUM = 3;
+    uint64 internal constant COURT_DISPUTE_WINDOW = 24 hours;
+    uint64 internal constant COURT_DISPUTE_CEILING = 1000e6;
+    uint64 internal constant DELAY = 72 hours;
+    uint64 internal constant REGISTRY_DELAY = 7 days;
 
     function run() external {
-        address owner = vm.envOr("OWNER", msg.sender);
+        address admin = vm.envOr("ADMIN", msg.sender);
+        address guardian = vm.envOr("GUARDIAN", msg.sender);
         address[] memory feeds = new address[](3);
         IConfidentialToken token;
 
@@ -50,13 +60,27 @@ contract Deploy is Script {
         }
 
         VeiledMarkets markets = new VeiledMarkets(token, msg.sender);
-        ChainlinkResolver chainlink = new ChainlinkResolver(owner, feeds);
-        SealedCourt court = new SealedCourt(token, COURT_BOND, COURT_QUORUM);
+        ChainlinkResolver chainlink = new ChainlinkResolver(msg.sender, feeds);
+        SealedCourt court = new SealedCourt(
+            token,
+            COURT_BOND,
+            COURT_QUORUM,
+            uint64(vm.envOr("COURT_DISPUTE_WINDOW", uint256(COURT_DISPUTE_WINDOW))),
+            COURT_DISPUTE_CEILING
+        );
         VeiledLens lens = new VeiledLens(markets, chainlink, court);
-        EvidencePots pots = new EvidencePots(markets, owner);
+        EvidencePots pots = new EvidencePots(markets, msg.sender);
         markets.setResolver(address(chainlink), true);
         markets.setResolver(address(court), true);
-        if (owner != msg.sender) markets.transferOwnership(owner); // the new owner still has to accept
+
+        // From here on the deployer's key has no power: the governor owns the three contracts that have an owner.
+        VeiledGovernor governor = new VeiledGovernor(address(markets), admin, guardian, DELAY, REGISTRY_DELAY);
+        markets.transferOwnership(address(governor));
+        chainlink.transferOwnership(address(governor));
+        pots.transferOwnership(address(governor));
+        governor.accept(address(markets));
+        governor.accept(address(chainlink));
+        governor.accept(address(pots));
         vm.stopBroadcast();
 
         string memory j = "deployment";
@@ -72,11 +96,14 @@ contract Deploy is Script {
         vm.serializeAddress(j, "feedBtc", feeds[0]);
         vm.serializeAddress(j, "feedEth", feeds[1]);
         vm.serializeAddress(j, "feedBnb", feeds[2]);
-        string memory out = vm.serializeAddress(j, "owner", owner);
+        vm.serializeAddress(j, "governor", address(governor));
+        vm.serializeAddress(j, "admin", admin);
+        string memory out = vm.serializeAddress(j, "guardian", guardian);
         vm.writeJson(out, string.concat("deployments/", vm.toString(block.chainid), ".json"));
         console2.log("markets", address(markets));
         console2.log("chainlinkResolver", address(chainlink));
         console2.log("court", address(court));
         console2.log("pots", address(pots));
+        console2.log("governor", address(governor));
     }
 }

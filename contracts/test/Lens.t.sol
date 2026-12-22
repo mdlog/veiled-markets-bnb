@@ -24,7 +24,7 @@ contract LensTest is Base {
         address[] memory feeds = new address[](1);
         feeds[0] = address(feed);
         chainlink = new ChainlinkResolver(admin.addr, feeds);
-        court = new SealedCourt(IConfidentialToken(address(token)), 5e6, 3);
+        court = new SealedCourt(IConfidentialToken(address(token)), 5e6, 3, 1 days, 1000e6);
         vm.startPrank(admin.addr);
         markets.setResolver(address(chainlink), true);
         markets.setResolver(address(court), true);
@@ -64,6 +64,9 @@ contract LensTest is Base {
         assertEq(list[0].court.bond, 5e6);
         assertEq(list[0].court.quorum, 3);
         assertEq(list[0].court.closes, block.timestamp + 8 days);
+        assertEq(list[0].court.counted, 0);
+        assertEq(list[0].court.disputeUntil, 0);
+        assertEq(list[0].court.secondVote, bytes32(0));
 
         assertEq(list[1].kind, 1);
         assertEq(list[1].price.feed, address(feed));
@@ -82,6 +85,44 @@ contract LensTest is Base {
         (, list) = lens.page(2, 10);
         assertEq(list.length, 2);
         assertEq(list[0].id, price);
+    }
+
+    function test_court_showsTheCount_theDisputeWindow_andTheSecondVote() public {
+        uint256 id = _courtMarket();
+        bytes32 q = markets.getMarket(id).questionId;
+        // nobody votes: no quorum, so the count says INVALID and refunds
+        vm.warp(block.timestamp + 8 days);
+        court.sealTally(q);
+
+        VeiledLens.MarketView memory v = lens.market(id);
+        assertEq(v.court.counted, 3);
+        assertEq(v.answered, 0, "a count that can still be disputed is not the answer yet");
+        assertEq(v.court.disputeUntil, block.timestamp + 1 days);
+        assertEq(v.court.disputeBond, 2 * 3 * 5e6, "what a dispute costs");
+        assertEq(v.court.secondVote, bytes32(0));
+
+        usdc.mint(alice.addr, 30e6);
+        vm.startPrank(alice.addr);
+        usdc.approve(address(court), 30e6);
+        bytes32 second = court.dispute(q);
+        vm.stopPrank();
+        v = lens.market(id);
+        assertEq(v.court.secondVote, second);
+        assertEq(v.court.disputer, alice.addr);
+        assertEq(v.court.disputeBond, 30e6, "what the disputer posted");
+        assertEq(v.second.opens, block.timestamp);
+        assertEq(v.second.closes, block.timestamp + 1 days);
+        assertEq(v.second.bond, 10e6);
+        assertEq(v.second.disputeUntil, 0, "a second vote cannot be disputed");
+        assertEq(v.answered, 0);
+
+        // the second vote finds no quorum either: the first count stands, and now it is the answer
+        vm.warp(block.timestamp + 1 days);
+        court.sealTally(second);
+        v = lens.market(id);
+        assertEq(v.answered, 3);
+        assertEq(v.second.counted, 3);
+        assertTrue(v.second.refunded);
     }
 
     function test_live_skipsMarketsThatHaveAnOutcome() public {

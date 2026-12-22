@@ -520,6 +520,39 @@ contract EvidencePotsTest is Base {
         assertEq(_cash(alice.addr) - before, _expected(potId, 8000, 5000));
     }
 
+    function test_pause_stopsNewPotsSubsidyAndForecasts_butNotPayments() public {
+        uint256 market = _newMarket();
+        uint256 potId = _openPot(market, 100 * ONE);
+        bytes32 hash = keccak256("because");
+        _commit(potId, alice, 8000, hash);
+        _commit(potId, bob, 2000);
+
+        vm.prank(admin.addr);
+        markets.setPaused(true);
+
+        vm.startPrank(funder.addr);
+        vm.expectRevert(EvidencePots.IsPaused.selector);
+        pots.open(market, STAKE, FEE, uint64(block.timestamp + 1 days), EPOCH, 100 * ONE);
+        vm.expectRevert(EvidencePots.IsPaused.selector);
+        pots.fund(potId, ONE);
+        vm.stopPrank();
+        (externalEuint32 enc, bytes memory proof) = encryptUint32(6000, address(pots), carol.addr);
+        vm.prank(carol.addr);
+        vm.expectRevert(EvidencePots.IsPaused.selector);
+        pots.commit(potId, enc, proof, bytes32(0));
+
+        // everything that pays somebody still runs
+        vm.warp(pots.getPot(potId).cutoff);
+        pots.publishReasons(potId, 0, "because");
+        _resolve(market, 1);
+        _score(potId);
+        pots.claim(potId, 0);
+        pots.claim(potId, 1);
+        pots.refund(potId, funder.addr);
+        assertGt(_plain(_item(potId, 0).paid), STAKE);
+        assertEq(pots.fundedBy(potId, funder.addr), 0);
+    }
+
     function test_aSenderCanOpenTheirOwnForecast_afterTheCutoff() public {
         uint256 market = _newMarket();
         uint256 potId = _openPot(market, 100 * ONE);

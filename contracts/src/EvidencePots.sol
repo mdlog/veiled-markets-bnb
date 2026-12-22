@@ -146,11 +146,19 @@ contract EvidencePots is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient {
     error ReasonsNotPublished();
     error NotAllowed();
     error NothingToClaim();
+    error IsPaused();
 
     constructor(VeiledMarkets markets_, address owner_) Ownable(owner_) {
         markets = markets_;
         token = markets_.token();
         usdc = markets_.usdc();
+    }
+
+    /// @dev The markets' pause of entries stops new pots, new subsidy and new forecasts too. Publishing, opening
+    ///      a forecast, scoring, claiming and refunding cannot be paused.
+    modifier whenNotPaused() {
+        if (markets.paused()) revert IsPaused();
+        _;
     }
 
     // ------------------------------------------------------------------------------------------------------------
@@ -162,6 +170,7 @@ contract EvidencePots is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient {
     function open(uint256 market, uint64 stake, uint64 fee, uint64 cutoff, uint32 epoch, uint64 subsidy)
         external
         nonReentrant
+        whenNotPaused
         returns (uint256 potId)
     {
         VeiledMarkets.Market memory k = markets.getMarket(market);
@@ -185,7 +194,7 @@ contract EvidencePots is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient {
     }
 
     /// @notice Adds plain USDC to a pot's subsidy, before its cutoff. What the items do not gain comes back.
-    function fund(uint256 potId, uint64 amount) external nonReentrant {
+    function fund(uint256 potId, uint64 amount) external nonReentrant whenNotPaused {
         Pot storage p = _pot(potId);
         if (block.timestamp >= p.cutoff) revert Closed();
         if (amount == 0) revert BadParams();
@@ -213,6 +222,7 @@ contract EvidencePots is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient {
     function commit(uint256 potId, externalEuint32 forecastIn, bytes calldata inputProof, bytes32 reasonsHash)
         external
         nonReentrant
+        whenNotPaused
         returns (uint32 index)
     {
         Pot storage p = _pot(potId);

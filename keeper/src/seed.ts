@@ -53,12 +53,13 @@ if (deadline > now + DAY) {
       'Resolves YES if the public project gallery of the BNB Privacy Hackathon on HackQuest lists more than 100 submitted ' +
       'projects, across all tracks, when submissions close on 2027-01-15 23:59 UTC. Resolved by the sealed court: anyone ' +
       'may vote from 2027-01-16 00:00 UTC to 2027-01-19 00:00 UTC by posting a 5 USDC bond with an encrypted ballot ' +
-      '(YES, NO or INVALID). Only the two counts are opened. Voters on the winning side get their bond back plus an ' +
-      'equal share of the losing bonds. With fewer than 3 votes or a tie, bonds are returned and the market is INVALID: ' +
-      'every share pays out at the last cleared price.',
+      '(YES, NO or INVALID). Only the two counts are opened. For 24 hours after the count anyone may dispute it by ' +
+      'posting twice what the voters bonded; a second vote, at a 10 USDC bond, then has the last word. Voters who agree ' +
+      'with the last word get their bond back plus an equal share of the other bonds. With fewer than 3 votes or a tie, ' +
+      'and no dispute, bonds are returned and the market is INVALID: every share pays out at the last cleared price.',
     resolver: { kind: 'court', opens: deadline + 60, closes: deadline + 60 + 3 * DAY },
     tradingEnds: deadline,
-    resolveBy: deadline + 7 * DAY,
+    resolveBy: deadline + 9 * DAY, // three days of voting, a day to dispute, three more for a second vote, and slack
     batchSeconds: 30,
     liquidity: 2000n * ONE,
     blurBits: 26,

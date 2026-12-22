@@ -97,6 +97,13 @@ A market names its resolver when it is created:
   when voting ends. Nobody can copy an earlier vote or show a buyer how they voted before the count, and no single
   ballot is ever opened. The winning side splits the whole pot (all bonds plus any reward) as a confidential transfer,
   so who won is not visible. Below the quorum, or on a tie, everybody is refunded and the market is INVALID.
+- **A count can be disputed.** For 24 hours after a count, anyone can post a bond of twice what the voters bonded
+  (at least two quorums' worth, at most a ceiling, so a large vote cannot price a dispute out). That opens a second
+  vote at once, at twice the bond per voter, for at least as long as the first. Its count is the last word, and the
+  market takes no answer before it. The first vote's pot goes to its voters who agree with the last word; if nobody
+  did, it goes to the second vote's winners. The disputer's bond comes back when the outcome changes; when it does
+  not, the winners split it. A second vote that finds no quorum leaves the first count standing. One dispute a
+  question: a third vote would only move the same trust assumption again.
 
 INVALID pays YES holders the last price and NO holders the rest.
 
@@ -157,8 +164,24 @@ prices, reserves and the fee; a market's liquidity and noise fund (plain USDC); 
 cUSDC. At the end the creator receives the fund's remainder and so learns its total, but not any single order of it.
 
 **Trusted:** Zama's coprocessors and threshold KMS, the cUSDC wrapper, Chainlink feeds, and for court markets an honest
-majority of bonded voters. The owner can pause new orders and new markets and can never stop settling, redeeming or
-withdrawing.
+majority of bonded voters. No key can stop settling, redeeming or withdrawing, or change a running market.
+
+## Who can change what
+
+The markets, the price resolver and the evidence pots each have an owner, and it is the same contract: the governor.
+It has no function that acts on its own judgment; it only runs calls that waited in its queue.
+
+| Who | Can | When | Cannot |
+|---|---|---|---|
+| The admin (a multisig on mainnet) | Queue a call: allow or remove a feed, put the pots' seed into a pot | 72 hours later, by anyone | Run it earlier; touch a market, a question, a pot's stakes or a ciphertext |
+| The admin | Queue: allow or remove a resolver, replace the admin or the guardian, move a contract's ownership | 7 days later | The same |
+| The admin | Lift a pause | At once | — |
+| The guardian | Pause new markets, orders and forecasts; cancel a queued call | At once | Queue or run a call, lift a pause, cancel its own replacement |
+| Anyone | Run a queued call whose delay has passed, within 14 days | — | — |
+
+A removed resolver or feed stops serving new markets only: a market keeps the resolver it was created with, and a
+price question keeps its feed and strike (`test_removingAResolver_doesNotTouchALiveMarket`). The sealed court has no
+owner at all.
 
 ## If something stops
 
@@ -170,17 +193,19 @@ withdrawing.
 | The noise fund cannot pay for its order | Nothing is opened; the batch is refunded; anyone can top the fund up |
 | The market ends with orders not yet cleared | They are refunded |
 | Resolver never answers | After its grace period anyone cancels the market as INVALID |
+| A court's count is wrong | Anyone disputes it within a day; a second vote has the last word |
 | Our keeper is down | Every step is permissionless and the app has the button |
 
 ## Parts
 
 - `contracts/`: `VeiledMarkets` (markets, batches, orders, redemption), `BatchMath` (pure pricing), `ChainlinkResolver`,
-  `SealedCourt`. No proxy: the code that is verified is the code that runs. Resolvers are separate contracts behind a
+  `SealedCourt`, `VeiledGovernor` (the owner: a queue with a delay, and a pause-only guardian). No proxy: the code that is verified is the code that runs. Resolvers are separate contracts behind a
   two-function interface, on an allowlist. `EvidencePots` is a separate contract that only reads the markets (a
   price, an end of trading, an outcome). `VeiledLens` is a read-only helper with no rights: it returns what a screen
   needs (a page of markets, the markets still running, a market's batches, a wallet's handles) in one call.
 - `keeper/`: closes and clears batches, fills orders, refunds a batch whose totals never came, opens the hourly price
-  rounds, submits feed rounds, opens court counts, redeems and pays out. It holds no rights: every call it makes is
+  rounds, submits feed rounds, opens court counts (a second vote's too), opens crowd forecasts and scores pots,
+  redeems and pays out. It holds no rights: every call it makes is
   open to anyone. It also serves `/health` and, on a test network, a small gas faucet for burner wallets.
 - `app/`: the web app. It reads the chain directly through the lens; there is no indexer to trust. A visitor connects
   a browser wallet or, to try it, a burner wallet whose key stays in that browser.

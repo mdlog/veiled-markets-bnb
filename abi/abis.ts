@@ -2393,6 +2393,118 @@ export const veiledLensAbi = [
                 "name": "quorum",
                 "type": "uint32",
                 "internalType": "uint32"
+              },
+              {
+                "name": "counted",
+                "type": "uint8",
+                "internalType": "uint8"
+              },
+              {
+                "name": "disputeUntil",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "disputeBond",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "disputer",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "secondVote",
+                "type": "bytes32",
+                "internalType": "bytes32"
+              }
+            ]
+          },
+          {
+            "name": "second",
+            "type": "tuple",
+            "internalType": "struct VeiledLens.CourtQuestion",
+            "components": [
+              {
+                "name": "opens",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "closes",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "voters",
+                "type": "uint32",
+                "internalType": "uint32"
+              },
+              {
+                "name": "tallySealed",
+                "type": "bool",
+                "internalType": "bool"
+              },
+              {
+                "name": "refunded",
+                "type": "bool",
+                "internalType": "bool"
+              },
+              {
+                "name": "reward",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "share",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "yesVotes",
+                "type": "uint32",
+                "internalType": "uint32"
+              },
+              {
+                "name": "noVotes",
+                "type": "uint32",
+                "internalType": "uint32"
+              },
+              {
+                "name": "bond",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "quorum",
+                "type": "uint32",
+                "internalType": "uint32"
+              },
+              {
+                "name": "counted",
+                "type": "uint8",
+                "internalType": "uint8"
+              },
+              {
+                "name": "disputeUntil",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "disputeBond",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "disputer",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "secondVote",
+                "type": "bytes32",
+                "internalType": "bytes32"
               }
             ]
           }
@@ -2769,6 +2881,118 @@ export const veiledLensAbi = [
                 "name": "quorum",
                 "type": "uint32",
                 "internalType": "uint32"
+              },
+              {
+                "name": "counted",
+                "type": "uint8",
+                "internalType": "uint8"
+              },
+              {
+                "name": "disputeUntil",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "disputeBond",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "disputer",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "secondVote",
+                "type": "bytes32",
+                "internalType": "bytes32"
+              }
+            ]
+          },
+          {
+            "name": "second",
+            "type": "tuple",
+            "internalType": "struct VeiledLens.CourtQuestion",
+            "components": [
+              {
+                "name": "opens",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "closes",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "voters",
+                "type": "uint32",
+                "internalType": "uint32"
+              },
+              {
+                "name": "tallySealed",
+                "type": "bool",
+                "internalType": "bool"
+              },
+              {
+                "name": "refunded",
+                "type": "bool",
+                "internalType": "bool"
+              },
+              {
+                "name": "reward",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "share",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "yesVotes",
+                "type": "uint32",
+                "internalType": "uint32"
+              },
+              {
+                "name": "noVotes",
+                "type": "uint32",
+                "internalType": "uint32"
+              },
+              {
+                "name": "bond",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "quorum",
+                "type": "uint32",
+                "internalType": "uint32"
+              },
+              {
+                "name": "counted",
+                "type": "uint8",
+                "internalType": "uint8"
+              },
+              {
+                "name": "disputeUntil",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "disputeBond",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "disputer",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "secondVote",
+                "type": "bytes32",
+                "internalType": "bytes32"
               }
             ]
           }
@@ -3168,6 +3392,118 @@ export const veiledLensAbi = [
                 "name": "quorum",
                 "type": "uint32",
                 "internalType": "uint32"
+              },
+              {
+                "name": "counted",
+                "type": "uint8",
+                "internalType": "uint8"
+              },
+              {
+                "name": "disputeUntil",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "disputeBond",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "disputer",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "secondVote",
+                "type": "bytes32",
+                "internalType": "bytes32"
+              }
+            ]
+          },
+          {
+            "name": "second",
+            "type": "tuple",
+            "internalType": "struct VeiledLens.CourtQuestion",
+            "components": [
+              {
+                "name": "opens",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "closes",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "voters",
+                "type": "uint32",
+                "internalType": "uint32"
+              },
+              {
+                "name": "tallySealed",
+                "type": "bool",
+                "internalType": "bool"
+              },
+              {
+                "name": "refunded",
+                "type": "bool",
+                "internalType": "bool"
+              },
+              {
+                "name": "reward",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "share",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "yesVotes",
+                "type": "uint32",
+                "internalType": "uint32"
+              },
+              {
+                "name": "noVotes",
+                "type": "uint32",
+                "internalType": "uint32"
+              },
+              {
+                "name": "bond",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "quorum",
+                "type": "uint32",
+                "internalType": "uint32"
+              },
+              {
+                "name": "counted",
+                "type": "uint8",
+                "internalType": "uint8"
+              },
+              {
+                "name": "disputeUntil",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "disputeBond",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "disputer",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "secondVote",
+                "type": "bytes32",
+                "internalType": "bytes32"
               }
             ]
           }
@@ -3727,9 +4063,58 @@ export const sealedCourtAbi = [
         "name": "quorum_",
         "type": "uint32",
         "internalType": "uint32"
+      },
+      {
+        "name": "disputeWindow_",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "disputeCeiling_",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "DISPUTE_MULTIPLE",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "MIN_DISPUTE_WINDOW",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "SECOND_VOTE_BONDS",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -3802,6 +4187,70 @@ export const sealedCourtAbi = [
         "name": "",
         "type": "uint256",
         "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "dispute",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "secondVote",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "disputeBondOf",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "disputeCeiling",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "disputeWindow",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "stateMutability": "view"
@@ -3971,6 +4420,46 @@ export const sealedCourtAbi = [
         "name": "no",
         "type": "bytes32",
         "internalType": "euint32"
+      },
+      {
+        "name": "bond",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "countedAt",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "settled",
+        "type": "bool",
+        "internalType": "bool"
+      },
+      {
+        "name": "parent",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "child",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "disputer",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "disputeBond",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "disputeBondTo",
+        "type": "uint8",
+        "internalType": "uint8"
       }
     ],
     "stateMutability": "view"
@@ -3987,6 +4476,19 @@ export const sealedCourtAbi = [
       }
     ],
     "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "reclaimDispute",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -4199,6 +4701,37 @@ export const sealedCourtAbi = [
   },
   {
     "type": "event",
+    "name": "Disputed",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "secondVote",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "disputer",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "bond",
+        "type": "uint64",
+        "indexed": false,
+        "internalType": "uint64"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "Finalized",
     "inputs": [
       {
@@ -4311,6 +4844,37 @@ export const sealedCourtAbi = [
   },
   {
     "type": "event",
+    "name": "SecondVoteCounted",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "secondVote",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "outcome",
+        "type": "uint8",
+        "indexed": false,
+        "internalType": "uint8"
+      },
+      {
+        "name": "changed",
+        "type": "bool",
+        "indexed": false,
+        "internalType": "bool"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "TallySealed",
     "inputs": [
       {
@@ -4375,6 +4939,11 @@ export const sealedCourtAbi = [
   },
   {
     "type": "error",
+    "name": "NotCounted",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "NotFinal",
     "inputs": []
   },
@@ -4423,6 +4992,11 @@ export const sealedCourtAbi = [
   {
     "type": "error",
     "name": "TallyNotSealed",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "TooLate",
     "inputs": []
   },
   {
@@ -5681,6 +6255,11 @@ export const evidencePotsAbi = [
   },
   {
     "type": "error",
+    "name": "IsPaused",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "NotAllowed",
     "inputs": []
   },
@@ -5786,6 +6365,505 @@ export const evidencePotsAbi = [
   {
     "type": "error",
     "name": "ZamaProtocolUnsupported",
+    "inputs": []
+  }
+] as const
+
+export const veiledGovernorAbi = [
+  {
+    "type": "constructor",
+    "inputs": [
+      {
+        "name": "markets_",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "admin_",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "guardian_",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "delay_",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "registryDelay_",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "GRACE",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "MIN_DELAY",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "MIN_REGISTRY_DELAY",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "accept",
+    "inputs": [
+      {
+        "name": "target",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "admin",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "cancel",
+    "inputs": [
+      {
+        "name": "target",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "data",
+        "type": "bytes",
+        "internalType": "bytes"
+      },
+      {
+        "name": "salt",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "delay",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "delayOf",
+    "inputs": [
+      {
+        "name": "target",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "data",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "execute",
+    "inputs": [
+      {
+        "name": "target",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "data",
+        "type": "bytes",
+        "internalType": "bytes"
+      },
+      {
+        "name": "salt",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "guardian",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "idOf",
+    "inputs": [
+      {
+        "name": "target",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "data",
+        "type": "bytes",
+        "internalType": "bytes"
+      },
+      {
+        "name": "salt",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "pure"
+  },
+  {
+    "type": "function",
+    "name": "markets",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "pause",
+    "inputs": [],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "readyAt",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "registryDelay",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "schedule",
+    "inputs": [
+      {
+        "name": "target",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "data",
+        "type": "bytes",
+        "internalType": "bytes"
+      },
+      {
+        "name": "salt",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "setAdmin",
+    "inputs": [
+      {
+        "name": "admin_",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "setGuardian",
+    "inputs": [
+      {
+        "name": "guardian_",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "unpause",
+    "inputs": [],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "event",
+    "name": "AdminSet",
+    "inputs": [
+      {
+        "name": "admin",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "Cancelled",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "Executed",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "target",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "data",
+        "type": "bytes",
+        "indexed": false,
+        "internalType": "bytes"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "GuardianSet",
+    "inputs": [
+      {
+        "name": "guardian",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "Paused",
+    "inputs": [
+      {
+        "name": "by",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "Scheduled",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "target",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "data",
+        "type": "bytes",
+        "indexed": false,
+        "internalType": "bytes"
+      },
+      {
+        "name": "salt",
+        "type": "bytes32",
+        "indexed": false,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "readyAt",
+        "type": "uint64",
+        "indexed": false,
+        "internalType": "uint64"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "Unpaused",
+    "inputs": [],
+    "anonymous": false
+  },
+  {
+    "type": "error",
+    "name": "AlreadyScheduled",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "BadParams",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "CallFailed",
+    "inputs": [
+      {
+        "name": "reason",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "Expired",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotAllowed",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotScheduled",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "TooEarly",
     "inputs": []
   }
 ] as const

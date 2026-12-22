@@ -53,8 +53,13 @@ contract VeiledLens {
         uint64 share;
         uint32 yesVotes;
         uint32 noVotes;
-        uint64 bond;
+        uint64 bond; // what each voter posts: the court's bond, twice that in a second vote
         uint32 quorum;
+        uint8 counted; // what the count said (0: not counted yet). It is the answer only once it is final
+        uint64 disputeUntil; // a first count can be disputed until then (0: not counted, or a second vote)
+        uint64 disputeBond; // what a dispute costs, or what the disputer posted
+        address disputer;
+        bytes32 secondVote; // the question id of the second vote (0: not disputed)
     }
 
     struct MarketView {
@@ -68,6 +73,7 @@ contract VeiledLens {
         uint8 answered; // the resolver's own answer (0 none yet); the market may not have taken it over yet
         PriceQuestion price;
         CourtQuestion court;
+        CourtQuestion second; // a disputed court question's second vote, whose count is the last word
     }
 
     struct AccountView {
@@ -159,14 +165,37 @@ contract VeiledLens {
             v.price = p;
         } else if (k.resolver == address(court)) {
             v.kind = 2;
-            CourtQuestion memory c;
-            uint8 outcome;
-            (c.opens, c.closes, c.voters, outcome, c.tallySealed, c.refunded, c.reward, c.share, c.yesVotes, c.noVotes,,)
-            = court.questions(k.questionId);
-            v.answered = outcome;
-            c.bond = court.bond();
-            c.quorum = court.quorum();
-            v.court = c;
+            (, v.answered) = court.resultOf(k.questionId);
+            v.court = _court(k.questionId);
+            if (v.court.secondVote != 0) v.second = _court(v.court.secondVote);
+        }
+    }
+
+    function _court(bytes32 id) internal view returns (CourtQuestion memory c) {
+        uint64 countedAt;
+        bytes32 parent;
+        (
+            c.opens,
+            c.closes,
+            c.voters,
+            c.counted,
+            c.tallySealed,
+            c.refunded,
+            c.reward,
+            c.share,
+            c.yesVotes,
+            c.noVotes,,,
+            c.bond,
+            countedAt,,
+            parent,
+            c.secondVote,
+            c.disputer,
+            c.disputeBond,
+        ) = court.questions(id);
+        c.quorum = court.quorum();
+        if (parent == 0 && c.counted != 0) {
+            c.disputeUntil = countedAt + court.disputeWindow();
+            if (c.secondVote == 0) c.disputeBond = court.disputeBondOf(id);
         }
     }
 

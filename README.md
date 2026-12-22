@@ -33,7 +33,10 @@ pool, not a market: nobody can read the odds and nobody can trade on news. The p
 - **Each order is filled on ciphertext** with the batch's public multipliers. Shares, fills and payouts stay
   encrypted and only their owner can decrypt them.
 - **Markets resolve without a trusted operator:** from a Chainlink price feed checked on chain, or by a **sealed
-  court** where bonded voters cast encrypted ballots and only the two counts are opened.
+  court** where bonded voters cast encrypted ballots and only the two counts are opened. A court's count can be
+  disputed for a day; a second vote, at twice the bond, then has the last word.
+- **No key acts at once.** The contracts' owner is a queue: a change waits 72 hours in public (7 days for who may
+  resolve markets), and a separate guardian key can only stop new orders. No key can stop anyone from leaving.
 - **Information is paid for, with no judge.** In an **evidence pot** an agent or a person stakes a sealed forecast (an
   encrypted probability) with the hash of their written reasons. Nobody can read a forecast, so nobody can copy one;
   only the crowd's mean is opened. At the result each forecast is paid by a scoring rule computed on ciphertext against
@@ -74,8 +77,11 @@ The app shows this as a meter while you type an amount and suggests splitting a 
 traders in a batch hide each other further; the table is the worst case of one trader alone.
 
 **Trusted:** Zama's coprocessors and threshold key management network, the cUSDC wrapper, Chainlink's feeds, and for
-court markets an honest majority of bonded voters. The contract owner can pause new orders and new markets. The owner
-can never stop anyone from cancelling, being filled, redeeming or withdrawing, and holds no key to any ciphertext.
+court markets an honest majority of bonded voters (in a disputed market, of the second vote's). The contracts' owner
+is the governor: its admin can queue a change of the resolver or feed allowlist that takes effect days later and only
+for new markets, and its guardian can pause new orders and new markets. Nobody can stop anyone from cancelling, being
+filled, redeeming or withdrawing, change a running market, or read a ciphertext that is not theirs. On testnet both
+keys are the deployer's; on mainnet the admin is a multisig.
 
 ## How it works
 
@@ -111,7 +117,8 @@ order of zero instead of reverting, so a failed transaction never leaks a balanc
 | The noise fund runs dry | The batch is voided and refunded instead of clearing without cover. Anyone can top the fund up. |
 | A price leaves the 0.1% to 99.9% range | That batch is voided and refunded. |
 | The resolver never answers | After `resolveBy` anyone ends the market as INVALID; shares pay out at the last cleared price. |
-| The contract is paused | No new orders or markets. Cancelling, filling, redeeming and withdrawing keep working. |
+| The contract is paused | No new orders, markets or forecasts. Cancelling, filling, redeeming, claiming and withdrawing keep working. |
+| A court's voters got it wrong | For a day after the count anyone can dispute it with a bond; a second vote decides, and pays whoever was right in both votes. |
 
 ## What is in this repository
 
@@ -120,10 +127,11 @@ order of zero instead of reverting, so a failed transaction never leaks a balanc
 | `contracts/src/VeiledMarkets.sol` | Markets, sealed orders, batches, the noise fund, fills, payouts |
 | `contracts/src/BatchMath.sol` | The clearing price and the fill multipliers, in clear integers |
 | `contracts/src/resolvers/ChainlinkResolver.sol` | "Is the price above the strike at time T?", checked on chain |
-| `contracts/src/resolvers/SealedCourt.sol` | Bonded voters, encrypted ballots, only the counts opened |
+| `contracts/src/resolvers/SealedCourt.sol` | Bonded voters, encrypted ballots, only the counts opened; a dispute window and a second vote |
+| `contracts/src/VeiledGovernor.sol` | The owner of the other contracts: a public queue with a delay, and a guardian that can only pause |
 | `contracts/src/EvidencePots.sol` | Sealed, staked forecasts on a market: a public crowd forecast, payment by a scoring rule on ciphertext |
 | `contracts/src/VeiledLens.sol` | Read-only helper: one call per screen |
-| `contracts/test/` | 77 tests: unit, fuzz, stateful solvency fuzzes, measured encrypted-compute cost |
+| `contracts/test/` | 100 tests: unit, fuzz, stateful solvency fuzzes, measured encrypted-compute cost |
 | `keeper/` | The service that seals, clears, fills and resolves (TypeScript, viem, Zama SDK) |
 | `app/` | The web app (React, Vite, viem, Zama SDK). Evidence pots are in the contracts and the keeper today; their screens are not built yet |
 | `scripts/local.sh` | A complete local chain in one command |
@@ -153,8 +161,8 @@ On a local node the app's burner wallet is funded by the node, so no browser wal
 ## Tests
 
 ```sh
-(cd contracts && forge test)                # 77 tests; the first build takes a few minutes (via-IR)
-(cd keeper && npm run e2e)                  # local chain: a price market with an evidence pot, a court market, the keeper
+(cd contracts && forge test)                # 100 tests; the first build takes a few minutes (via-IR)
+(cd keeper && npm run e2e)                  # local chain: a price market with an evidence pot, a disputed court market
 (cd app && npm test)                        # components, the privacy meter, the mock's batch engine
 ```
 
@@ -180,8 +188,8 @@ to be true before real money, in order:
    USDC or USDT with its own audit.
 3. **Zama mainnet relayer access.** The mainnet relayer needs an API key and must be proxied by a backend; on testnet
    the browser talks to it directly.
-4. **Governance of the four owner powers** (pause, the resolver allowlist, the feed allowlist, where the evidence
-   pots' seed goes): a multisig with a timelock. Ownership is already two-step.
+4. **A multisig as the governor's admin.** The queue, its delays and the pause-only guardian are in place and
+   tested; on testnet both keys are still the deployer's.
 5. **Keeper redundancy.** Every step is public, so more than one independent keeper can run; fees could reward them.
 6. **Limits found in testing:** a transaction fills at most four orders (encrypted-compute limit), so a very large
    batch is filled over several transactions; the core contract has about 0.7 KB of code size left.

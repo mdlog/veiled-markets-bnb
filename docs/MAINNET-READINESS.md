@@ -15,23 +15,23 @@ design does not have (a zero-knowledge pool, a relayer, an AI judge).
 
 | # | Claim | Here | Why |
 |---|---|---|---|
-| C1 | No single party, the team included, can decide a market | Part | The owner cannot name a winner: there is no such function. A price market is decided by a Chainlink round the contract checks. A court market is decided by its voters, and one party with three wallets can fill the quorum (RES-1) |
-| C2 | Every settlement can be challenged, and the last word is a vote the program counts | Open | A court's count is final. There is no dispute round (RES-4) |
+| C1 | No single party, the team included, can decide a market | Part | No key can name a winner: there is no such function, and the owner is a queue (GOV-2). A price market is decided by a Chainlink round the contract checks. A court market is decided by its voters; one party with three wallets can fill a quorum, and then anyone has a day to dispute it into a second vote (RES-1, RES-4) |
+| C2 | Every settlement can be challenged, and the last word is a vote the program counts | Met for court markets | A count can be disputed for 24 hours with a bond; a second vote at twice the bond is the last word, and the market takes no answer before it: `test_aCount_isNotTheLastWord_untilTheDisputeWindowHasPassed`, `test_market_followsTheLastWord_notTheFirstCount`. A price market has nothing to vote on: the contract checks the feed's round itself |
 | C3 | A reading can be run again, and what it read is kept | Met for price markets | The contract stores the round it accepted; anyone can read the same round from the feed. No AI reads anything |
 | C4 | Money can always leave | Part | No key can pause an exit, and every market ends without one (GOV-7, RES-9). But a market that cannot be decided pays shares at the last price; it does not return what each trader paid (RES-9) |
 | C5 | Nobody can link a position to a wallet | Different claim | Wallets are public here by design. What is hidden is the side, the size and the direction of every order, and every balance. The table in the README says who can decrypt each value |
 | C6 | Payments for information are computed by the program | Met | Evidence pots: a formula over opened sums and the item's own ciphertext (see "Evidence" below) |
-| C7 | The code and the keys have been checked by people who are not us | Open | No external audit. One owner key on testnet |
+| C7 | The code and the keys have been checked by people who are not us | Open | No external audit. On testnet the governor's admin and guardian are both the deployer's key |
 | C8 | The venue keeps working when a part fails, and says how well | Part | Every keeper step is public and has a button in the app; each failure has a refund path with a test. No published service targets |
 
 ## Keys and governance
 
 | ID | Requirement | Here | Evidence, or what is missing |
 |---|---|---|---|
-| GOV-1 | The owner is a multisig | Open | One deployer key on testnet. Ownership is two-step (`Ownable2Step`), and `Deploy.s.sol` hands it to `OWNER` when set |
-| GOV-2, GOV-5 | Settings that touch money or outcomes wait for a timelock | Open | The four owner powers act at once: `setPaused`, `setResolver`, `ChainlinkResolver.setFeed`, `EvidencePots.seedPot`. A timelock contract in front of them is the next contract change |
+| GOV-1 | The owner is a multisig | Open | The owner of every owned contract is `VeiledGovernor`; its admin is one deployer key on testnet. `Deploy.s.sol` takes `ADMIN` and `GUARDIAN`, so a multisig is a deployment setting, not a code change |
+| GOV-2, GOV-5 | Settings that touch money or outcomes wait for a timelock | Met | `VeiledGovernor`: a feed change and the pots' seed wait 72 hours, the resolver allowlist, the governor's own roles and any move of ownership wait 7 days; the contract refuses shorter delays at deployment. `test_aChange_waitsItsDelay_thenAnyoneCanRunIt`, `test_theResolverAllowlist_waitsSevenDays`, `test_roles_changeOnlyThroughTheQueue_afterSevenDays`, `test_ownership_leavesOnlyThroughTheQueue_afterSevenDays`, `test_handover_theGovernorOwnsEverything_andTheDeployerCanDoNothing`. Only pausing entries and lifting that pause are immediate. There is no upgrade to time-lock: no proxy |
 | GOV-3 | Verified builds | Open until deployment | `bytecode_hash = "none"` and pinned compiler settings make the build repeatable; verification on Sourcify is a step of the deployment |
-| GOV-4 | Roles are split and narrow; the keeper has no power an anonymous wallet lacks | Part | The keeper holds no role: every call it makes is open to anyone. There is no separate guardian that can only pause: the owner pauses |
+| GOV-4 | Roles are split and narrow; the keeper has no power an anonymous wallet lacks | Met | Admin (queues changes), guardian (pauses entries and cancels a queued call, nothing else: `test_theGuardian_pausesAtOnce_andCannotLiftIt`, `test_theGuardian_cancelsAScheduledCall_butNotAChangeOfRoles`), keeper (no role: every call it makes is open to anyone). No key that can change a setting needs to sit on a server |
 | GOV-6 | The admin cannot name a winner | Met | No such function exists. A market keeps the resolver it was created with, and a price question keeps its feed and strike: the two allowlists gate new markets only |
 | GOV-7 | No key can pause, delay or block an exit | Met | `test_pause_stopsNewOrdersAndMarkets_butNotExits`: cancelling, sealing, clearing, settling, resolving and redeeming all run while paused |
 | GOV-8 | The Treasury belongs to the multisig | Does not apply | There is no protocol fee and no treasury. A market's fee goes to its noise fund, and with it to the market's creator at the end |
@@ -62,8 +62,8 @@ carries over is ZK-6, "the program checks every input itself":
 
 | ID | Requirement | Here | Evidence, or what is missing |
 |---|---|---|---|
-| RES-1 to RES-3 | Registered operators decide; no team voters; a committee | Open | The sealed court is open to any wallet with a bond; the quorum is 3. One party with three wallets can decide a court market. Mainnet needs a registry, or the dispute round below |
-| RES-4 | A dispute window on every market | Open | Not built. The design that fits: a second round at twice the bond, which anyone can open within a day of the count |
+| RES-1 to RES-3 | Registered operators decide; no team voters; a committee | Open | The sealed court is open to any wallet with a bond; the quorum is 3. One party with three wallets can decide a first count, and with more wallets a second vote. What stands against it is the dispute round (RES-4) and its doubled bond, not a registry |
+| RES-4 | A dispute window on every market | Met for court markets | 24 hours after every count (`COURT_DISPUTE_WINDOW`; the contract refuses less than an hour). The dispute bond is twice what the voters bonded, at least twice a quorum's bonds and at most a ceiling of 1,000 USDC: `test_dispute_costsAtLeastAQuorum_andNeverMoreThanTheCeiling`. One dispute a question. Outcomes covered: confirmed, overturned, overturned with nobody right, no quorum in the second vote, a first count that decided nothing; each test ends by checking the court has paid out everything it took |
 | RES-5 to RES-7, RES-10, RES-11 | Repeatable AI readings, stored inputs | Does not apply | No AI resolves a market here |
 | RES-8 | The rules are readable without us | Met | The question and the rules are stored on chain, and an order names the hash of the rules its sender read: `test_order_isBoundToTheRulesTheTraderRead` |
 | RES-9 | Every market ends without a privileged key | Met, with one difference | `cancelUnresolved` after the deadline, `voidStaleBatch`, refunds of uncleared orders, all open to anyone and tested. The difference: an undecided market is INVALID and pays shares at the last price. The Solana standard asks for the principal back. Returning what each trader paid needs an encrypted cost ledger per position, which this version does not keep |
@@ -76,7 +76,7 @@ carries over is ZK-6, "the program checks every input itself":
 | ORC-1 | One settlement price, proven by the program | Met | `ChainlinkResolver.settle` accepts only the round that was the latest at the resolve time (it reads the next round and checks it is later): `test_settle_takesTheLastRoundBeforeTheTime` |
 | ORC-2 | A feed is offered only if it updates often enough, measured | Part | Measured on BSC testnet on 22 Dec 2026: gaps of 30 s to 60 min. Price rounds were made hourly for that reason. Mainnet feeds are not measured |
 | ORC-3 | A second source must agree | Open | One feed per question |
-| ORC-4 | A feed changes only under the timelock | Open | `setFeed` is immediate (it cannot touch a question already open) |
+| ORC-4 | A feed changes only under the timelock | Met | `setFeed` belongs to the governor and waits 72 hours: `test_aChange_waitsItsDelay_thenAnyoneCanRunIt`. It cannot touch a question already open |
 
 ## Evidence
 
@@ -130,7 +130,7 @@ Does not apply: a trader signs and sends every transaction. There is no relayer 
 | SEC-4 | Fuzzing and invariant tests in CI | Met | A stateful solvency fuzz and the pricing fuzz tests run in CI on every push (`.github/workflows/ci.yml`) |
 | SEC-7 | A static site with a strict content policy and no third-party script | Part | The app is a static bundle; fonts are bundled, no third-party script. A content security policy header is still to add |
 | SEC-8 | Dependencies pinned | Met | A lockfile in each of the three packages; the contracts' dependencies are exact versions |
-| SEC-10 | The launch gate is in the program | Part | `setPaused` stops new markets and orders; the contract does not start paused |
+| SEC-10 | The launch gate is in the program | Part | The guardian's pause stops new markets, orders and forecasts (`test_pause_stopsNewPotsSubsidyAndForecasts_butNotPayments`); the contracts do not start paused |
 | SEC-12 | An outflow limit | Open | All markets share one contract balance. A bug in one market could reach the others' collateral |
 
 ## Operations and releases
@@ -152,24 +152,28 @@ Does not apply: a trader signs and sends every transaction. There is no relayer 
 
 ### Keys and what they can do
 
-| Key | Holder on testnet | Can | Cannot |
+| Key | Held by | Can | Cannot |
 |---|---|---|---|
-| Owner of `VeiledMarkets` | The deployer | Stop new markets and new orders; allow or remove a resolver for new markets | Name a winner; touch a market's resolver, fee or rules; pause an exit; move collateral; decrypt anything |
-| Owner of `EvidencePots` | The deployer | Put the seed (forfeits and unspent fees) into a pot | Withdraw the seed; touch a pot's stakes, subsidy or scores; read a forecast |
-| Owner of `ChainlinkResolver` | The deployer | Allow or remove a feed for new questions | Change the feed, strike or time of an open question; choose a round |
-| `SealedCourt`, `VeiledLens` | No owner | — | — |
-| Keeper | Us | Nothing an anonymous wallet cannot | — |
+| Governor admin | The deployer on testnet; a multisig on mainnet | Queue a call to a contract the governor owns: allow or remove a feed, put the pots' seed into a pot (72 hours); allow or remove a resolver, replace the admin or guardian, move ownership (7 days). Lift a pause | Run a call before its delay; name a winner; touch a running market, an open question, a pot's stakes or scores; pause an exit; move collateral; decrypt anything |
+| Governor guardian | The deployer on testnet; a separate key on mainnet | Pause new markets, orders and forecasts; cancel a queued call | Queue or run a call; lift a pause; cancel its own replacement; anything the admin cannot |
+| Keeper | A server | Nothing an anonymous wallet cannot | — |
+| `SealedCourt`, `VeiledLens` | No key | — | They have no owner and no setting that can change |
+| A trader, a voter, a forecaster | Themselves | Decrypt their own balances, orders, ballot and forecast | Anybody else's |
 | A market's creator | Whoever created it | Receive the pool and the noise fund back at the end | Decrypt the noise fund's orders; resolve; change anything after creation |
 | Zama's KMS | Zama's threshold network | Open values a contract marked as public; decrypt for a user who is allowed | Open a value the contract did not allow, short of a threshold of its parties colluding |
 | Chainlink | The feed's operators | Report prices | — |
 
+The deployer's key has no power once the deploy script has run: it hands the three owned contracts to the governor in
+the same broadcast.
+
 ## What is being worked on, in order
 
-1. Evidence pots in the web app, and a public board of opened forecasts (EVD-10).
-2. A timelock in front of the owner powers, with a guardian that can only pause (GOV-2, GOV-4, GOV-5, ORC-4).
-3. A dispute round for the sealed court (C2, RES-4).
-4. Deployment to BSC testnet with verified sources (GOV-3) and an end-to-end run on record (REL-3).
-5. A content security policy for the site (SEC-7); a second RPC for the keeper (OPS-3).
+1. Evidence pots, disputes and the governor's queue in the web app; a public board of opened forecasts (EVD-10).
+2. Deployment to BSC testnet with verified sources (GOV-3) and an end-to-end run on record (REL-3).
+3. A second RPC for the keeper (OPS-3).
+
+Done since the first version of this document (22 December 2026): evidence pots, the governor with its delays and
+pause-only guardian, the court's dispute round.
 
 Not planned for this version, and said so: an external audit, a bug bounty, a multisig of outside signers, launch
 caps, a cost ledger for refunds at cost, legal work. Each needs people or money a hackathon build does not have, and

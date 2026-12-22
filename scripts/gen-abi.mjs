@@ -16,6 +16,7 @@ const sources = {
   chainlinkResolverAbi: out('ChainlinkResolver.sol', 'ChainlinkResolver'),
   sealedCourtAbi: out('SealedCourt.sol', 'SealedCourt'),
   evidencePotsAbi: out('EvidencePots.sol', 'EvidencePots'),
+  veiledGovernorAbi: out('VeiledGovernor.sol', 'VeiledGovernor'),
   // The confidential token: OpenZeppelin's ERC-7984 ERC-20 wrapper, the contract Zama's cUSDCMock is built from.
   confidentialTokenAbi: out('Mocks.sol', 'MockCUSDC'),
   // Plain test USDC with a public mint.
@@ -38,7 +39,9 @@ const deploymentsTs =
   header +
   `\nexport interface Deployment {\n  chainId: number\n  block: number\n  markets: \`0x\${string}\`\n  lens: \`0x\${string}\`\n  pots: \`0x\${string}\`\n` +
   `  chainlinkResolver: \`0x\${string}\`\n  court: \`0x\${string}\`\n  token: \`0x\${string}\`\n  usdc: \`0x\${string}\`\n` +
-  `  feedBtc: \`0x\${string}\`\n  feedEth: \`0x\${string}\`\n  feedBnb: \`0x\${string}\`\n  owner: \`0x\${string}\`\n}\n` +
+  `  feedBtc: \`0x\${string}\`\n  feedEth: \`0x\${string}\`\n  feedBnb: \`0x\${string}\`\n` +
+  `  /** Owns the markets, the price resolver and the pots: a queue with a delay. Its admin schedules, its guardian can only pause. */\n` +
+  `  governor: \`0x\${string}\`\n  admin: \`0x\${string}\`\n  guardian: \`0x\${string}\`\n}\n` +
   `\n/** null: not deployed on that chain yet. 31337 is a developer's local node and changes with every local deploy. */\n` +
   `export const deployments: Record<97 | 31337, Deployment | null> = ${JSON.stringify(deployments, null, 2)}\n`
 

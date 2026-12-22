@@ -116,13 +116,15 @@ contract ChainlinkResolverTest is Base {
 contract SealedCourtTest is Base {
     SealedCourt internal court;
     uint64 internal constant BOND = 5e6;
+    uint64 internal constant WINDOW = 1 days;
+    uint64 internal constant CEILING = 1000e6;
     uint64 internal t0;
     Account internal dave;
     Account internal erin;
 
     function setUp() public override {
         super.setUp();
-        court = new SealedCourt(IConfidentialToken(address(token)), BOND, 3);
+        court = new SealedCourt(IConfidentialToken(address(token)), BOND, 3, WINDOW, CEILING);
         vm.prank(admin.addr);
         markets.setResolver(address(court), true);
         t0 = uint64(block.timestamp);
@@ -146,11 +148,59 @@ contract SealedCourtTest is Base {
         court.vote(id, enc, proof);
     }
 
-    function _finalize(bytes32 id) internal {
+    /// @dev Opens and posts the counts. A first count can still be disputed.
+    function _count(bytes32 id) internal {
         court.sealTally(id);
         (bytes32 yes, bytes32 no) = court.tallyHandles(id);
         (Plaintexts memory pt, bytes memory proof) = decryptPublicWithSignatures(yes, no);
         court.finalize(id, pt.uint32At(0), pt.uint32At(1), proof);
+    }
+
+    /// @dev Counts, and lets the dispute window pass with nobody disputing.
+    function _finalize(bytes32 id) internal {
+        _count(id);
+        vm.warp(block.timestamp + WINDOW);
+    }
+
+    /// @dev Disputes `id` and returns its second vote, already open.
+    function _dispute(bytes32 id, Account memory who) internal returns (bytes32 second) {
+        vm.prank(who.addr);
+        second = court.dispute(id);
+    }
+
+    function _outcome(bytes32 id) internal view returns (uint8 outcome) {
+        (, outcome) = court.resultOf(id);
+    }
+
+    /// @dev Pays `voters` of `id` and returns what each received in cUSDC.
+    function _claimAll(bytes32 id, Account[] memory voters) internal returns (uint64[] memory got) {
+        got = new uint64[](voters.length);
+        for (uint256 i; i < voters.length; ++i) {
+            uint64 before = _cash(voters[i].addr);
+            court.claim(id, voters[i].addr);
+            got[i] = _cash(voters[i].addr) - before;
+        }
+    }
+
+    function _list(Account memory a, Account memory b, Account memory c) internal pure returns (Account[] memory l) {
+        l = new Account[](3);
+        (l[0], l[1], l[2]) = (a, b, c);
+    }
+
+    function _list(Account memory a, Account memory b, Account memory c, Account memory d)
+        internal
+        pure
+        returns (Account[] memory l)
+    {
+        l = new Account[](4);
+        (l[0], l[1], l[2], l[3]) = (a, b, c, d);
+    }
+
+    /// @dev Everything the court was given has been paid out: no plain USDC left, and of the shielded pots only the
+    ///      remainders of the divisions.
+    function _assertPaidOut(uint256 dust) internal {
+        assertEq(usdc.balanceOf(address(court)), 0, "plain USDC left in the court");
+        assertLe(_cash(address(court)), dust, "shielded USDC left in the court");
     }
 
     function extDecrypt8(bytes32 handle, address contractAddress, uint256 key) external returns (uint256) {
@@ -242,6 +292,7 @@ contract SealedCourtTest is Base {
         _vote(id, bob, 1);
         vm.warp(t0 + 200);
         court.sealTally(id);
+        vm.warp(block.timestamp + WINDOW);
         (bool resolved, uint8 outcome) = court.resultOf(id);
         assertTrue(resolved);
         assertEq(outcome, 3);
@@ -308,6 +359,7 @@ contract SealedCourtTest is Base {
         vm.expectRevert();
         court.finalize(id, 2, 1, proof); // the counts swapped
         court.finalize(id, pt.uint32At(0), pt.uint32At(1), proof);
+        vm.warp(block.timestamp + WINDOW);
         (, uint8 outcome) = court.resultOf(id);
         assertEq(outcome, 2);
         vm.expectRevert(SealedCourt.AlreadyDone.selector);
@@ -319,7 +371,7 @@ contract SealedCourtTest is Base {
         p.resolver = address(court);
         p.tradingEnds = t0 + 1 days;
         p.resolverData = abi.encode(t0 + 1 days, t0 + 2 days);
-        p.resolveBy = t0 + 3 days;
+        p.resolveBy = t0 + 6 days;
         vm.prank(creator.addr);
         uint256 id = markets.createMarket(p);
         bytes32 q = markets.getMarket(id).questionId;
@@ -334,10 +386,331 @@ contract SealedCourtTest is Base {
         _vote(q, carol, 2);
         _vote(q, mallory, 1);
         vm.warp(t0 + 2 days);
-        _finalize(q);
+        _count(q);
+        // the count can still be disputed, so the market does not take it yet
+        vm.warp(block.timestamp + WINDOW - 1);
+        vm.expectRevert(VeiledMarkets.ResolverNotDone.selector);
+        markets.resolve(id);
+        vm.warp(block.timestamp + 1);
         markets.resolve(id);
         assertEq(markets.getMarket(id).outcome, 2);
         markets.redeem(id, alice.addr);
         assertEq(_cash(alice.addr), aliceCash + aliceNo);
+    }
+
+    // ---- the dispute round -------------------------------------------------------------------------------------
+
+    function _votedYesYesNo() internal returns (bytes32 id) {
+        id = _open();
+        vm.warp(t0 + 100);
+        _vote(id, alice, 1);
+        _vote(id, bob, 1);
+        _vote(id, carol, 2);
+        vm.warp(t0 + 200);
+        _count(id);
+    }
+
+    function test_aCount_isNotTheLastWord_untilTheDisputeWindowHasPassed() public {
+        bytes32 id = _votedYesYesNo();
+        (bool resolved, uint8 outcome) = court.resultOf(id);
+        assertFalse(resolved);
+        assertEq(outcome, 0, "no answer is given out while it can still change");
+        vm.expectRevert(SealedCourt.NotFinal.selector);
+        court.claim(id, alice.addr);
+        assertEq(usdc.balanceOf(address(court)), 3 * BOND, "nobody is paid before the last word");
+
+        vm.warp(block.timestamp + WINDOW - 1);
+        (resolved,) = court.resultOf(id);
+        assertFalse(resolved);
+        vm.warp(block.timestamp + 1);
+        (resolved, outcome) = court.resultOf(id);
+        assertTrue(resolved);
+        assertEq(outcome, 1);
+        vm.expectRevert(SealedCourt.TooLate.selector);
+        _dispute(id, dave);
+
+        uint64[] memory got = _claimAll(id, _list(alice, bob, carol));
+        assertEq(got[0], (3 * BOND) / 2);
+        assertEq(got[1], (3 * BOND) / 2);
+        assertEq(got[2], 0);
+        _assertPaidOut(1);
+    }
+
+    function test_dispute_rules() public {
+        bytes32 id = _open();
+        vm.warp(t0 + 100);
+        _vote(id, alice, 1);
+        _vote(id, bob, 1);
+        _vote(id, carol, 2);
+        vm.expectRevert(SealedCourt.NotCounted.selector);
+        _dispute(id, dave);
+        vm.warp(t0 + 200);
+        _count(id);
+
+        // twice what the voters bonded, in plain USDC
+        assertEq(court.disputeBondOf(id), 2 * 3 * BOND);
+        uint256 before = usdc.balanceOf(dave.addr);
+        bytes32 second = _dispute(id, dave);
+        assertEq(before - usdc.balanceOf(dave.addr), 2 * 3 * BOND);
+
+        // one dispute a question, and none of the second vote
+        vm.expectRevert(SealedCourt.AlreadyDone.selector);
+        _dispute(id, erin);
+        vm.expectRevert(SealedCourt.NotCounted.selector);
+        _dispute(second, erin);
+
+        // the second vote is open at once, for at least the dispute window, at twice the bond
+        (uint64 opens, uint64 closes,,,,,,,,,,, uint64 bondEach,,, bytes32 parent,,,,) = court.questions(second);
+        assertEq(opens, block.timestamp);
+        assertEq(closes, block.timestamp + WINDOW, "a first vote of 100 seconds gets a second vote of a full window");
+        assertEq(bondEach, 2 * BOND);
+        assertEq(parent, id);
+        before = usdc.balanceOf(erin.addr);
+        _vote(second, erin, 1);
+        assertEq(before - usdc.balanceOf(erin.addr), 2 * BOND);
+
+        // the first question is not final while its second vote runs, however long that takes
+        vm.warp(block.timestamp + WINDOW);
+        (bool resolved,) = court.resultOf(id);
+        assertFalse(resolved);
+        vm.expectRevert(SealedCourt.NotFinal.selector);
+        court.claim(id, alice.addr);
+    }
+
+    function test_dispute_costsAtLeastAQuorum_andNeverMoreThanTheCeiling() public {
+        // below quorum: priced as if a quorum had voted
+        bytes32 id = _open();
+        vm.warp(t0 + 100);
+        _vote(id, alice, 1);
+        vm.warp(t0 + 200);
+        court.sealTally(id);
+        assertEq(court.disputeBondOf(id), 2 * 3 * BOND);
+
+        // a court with a low ceiling: six voters would cost 60, the ceiling is 40
+        SealedCourt capped = new SealedCourt(IConfidentialToken(address(token)), BOND, 3, WINDOW, 40 * ONE);
+        Account[6] memory all = [alice, bob, carol, mallory, dave, erin];
+        bytes32 big = capped.open(abi.encode(block.timestamp + 100, block.timestamp + 200));
+        vm.warp(block.timestamp + 100);
+        for (uint256 i; i < all.length; ++i) {
+            vm.prank(all[i].addr);
+            usdc.approve(address(capped), type(uint256).max);
+            (externalEuint8 enc, bytes memory proof) = encryptUint8(1, address(capped), all[i].addr);
+            vm.prank(all[i].addr);
+            capped.vote(big, enc, proof);
+        }
+        assertEq(capped.disputeBondOf(big), 40 * ONE);
+
+        vm.expectRevert(SealedCourt.BadParams.selector);
+        new SealedCourt(IConfidentialToken(address(token)), BOND, 3, 1 hours - 1, CEILING);
+        vm.expectRevert(SealedCourt.BadParams.selector);
+        new SealedCourt(IConfidentialToken(address(token)), BOND, 3, WINDOW, 2 * 3 * BOND - 1);
+    }
+
+    function test_dispute_theSecondVoteConfirms_andTheDisputersBondGoesToItsWinners() public {
+        bytes32 id = _votedYesYesNo();
+        bytes32 second = _dispute(id, carol);
+        _vote(second, dave, 1);
+        _vote(second, erin, 1);
+        _vote(second, mallory, 1);
+        _vote(second, carol, 2);
+        vm.warp(block.timestamp + WINDOW);
+        _count(second);
+
+        // final at once: a second vote cannot be disputed
+        (bool resolved, uint8 outcome) = court.resultOf(id);
+        assertTrue(resolved);
+        assertEq(outcome, 1);
+        assertEq(_outcome(second), 1);
+        vm.expectRevert(SealedCourt.AlreadyDone.selector);
+        _dispute(second, erin);
+
+        // first vote: 3 bonds between the two who said YES
+        uint64[] memory first = _claimAll(id, _list(alice, bob, carol));
+        assertEq(first[0], (3 * BOND) / 2);
+        assertEq(first[1], (3 * BOND) / 2);
+        assertEq(first[2], 0);
+        // second vote: 4 double bonds and the disputer's 6 bonds, between three
+        uint64 share = uint64((4 * 2 * uint256(BOND) + 6 * BOND) / 3);
+        uint64[] memory again = _claimAll(second, _list(dave, erin, mallory, carol));
+        assertEq(again[0], share);
+        assertEq(again[1], share);
+        assertEq(again[2], share);
+        assertEq(again[3], 0);
+
+        vm.expectRevert(SealedCourt.NothingToClaim.selector);
+        court.reclaimDispute(id);
+        _assertPaidOut(3);
+    }
+
+    function test_dispute_theSecondVoteOverturns_andPaysWhoeverWasRight() public {
+        bytes32 id = _votedYesYesNo();
+        uint256 daveBefore = usdc.balanceOf(dave.addr);
+        bytes32 second = _dispute(id, dave);
+        _vote(second, dave, 2);
+        _vote(second, erin, 2);
+        _vote(second, mallory, 2);
+        _vote(second, alice, 1);
+        vm.warp(block.timestamp + WINDOW);
+        _count(second);
+
+        (bool resolved, uint8 outcome) = court.resultOf(id);
+        assertTrue(resolved);
+        assertEq(outcome, 2, "the last word replaces the first count");
+
+        // first vote: its whole pot goes to the one voter who said NO
+        uint64[] memory first = _claimAll(id, _list(alice, bob, carol));
+        assertEq(first[0], 0);
+        assertEq(first[1], 0);
+        assertEq(first[2], 3 * BOND);
+        // second vote: 4 double bonds between three
+        uint64 share = uint64((4 * 2 * uint256(BOND)) / 3);
+        uint64[] memory again = _claimAll(second, _list(dave, erin, mallory, alice));
+        assertEq(again[0], share);
+        assertEq(again[1], share);
+        assertEq(again[2], share);
+        assertEq(again[3], 0);
+
+        // the disputer was right: the bond comes back, once, whoever asks
+        court.reclaimDispute(id);
+        assertEq(
+            usdc.balanceOf(dave.addr),
+            daveBefore - 2 * BOND,
+            "out: the dispute bond and a double bond; back: the dispute bond"
+        );
+        vm.expectRevert(SealedCourt.NothingToClaim.selector);
+        court.reclaimDispute(id);
+        _assertPaidOut(2);
+    }
+
+    function test_dispute_overturnsAVoteInWhichNobodyWasRight_andItsPotGoesToTheSecondWinners() public {
+        bytes32 id = _open();
+        vm.prank(alice.addr);
+        court.addReward(id, 10 * ONE);
+        vm.warp(t0 + 100);
+        _vote(id, alice, 1);
+        _vote(id, bob, 1);
+        _vote(id, carol, 1);
+        vm.warp(t0 + 200);
+        _count(id);
+
+        bytes32 second = _dispute(id, dave);
+        _vote(second, dave, 2);
+        _vote(second, erin, 2);
+        _vote(second, mallory, 2);
+        vm.warp(block.timestamp + WINDOW);
+        _count(second);
+        assertEq(_outcome(id), 2);
+
+        uint64[] memory first = _claimAll(id, _list(alice, bob, carol));
+        assertEq(first[0] + first[1] + first[2], 0, "three voters who agreed on the wrong answer get nothing");
+        // 3 double bonds, and the first vote's 3 bonds and its reward
+        uint64 share = uint64((3 * 2 * uint256(BOND) + 3 * BOND + 10 * ONE) / 3);
+        uint64[] memory again = _claimAll(second, _list(dave, erin, mallory));
+        assertEq(again[0], share);
+        assertEq(again[1], share);
+        assertEq(again[2], share);
+        court.reclaimDispute(id);
+        _assertPaidOut(2);
+    }
+
+    function test_dispute_aSecondVoteThatDecidesNothing_leavesTheFirstCount_andCostsTheDisputer() public {
+        bytes32 id = _votedYesYesNo();
+        bytes32 second = _dispute(id, carol);
+        _vote(second, dave, 2); // one voter: no quorum
+        vm.warp(block.timestamp + WINDOW);
+        court.sealTally(second);
+
+        (bool resolved, uint8 outcome) = court.resultOf(id);
+        assertTrue(resolved);
+        assertEq(outcome, 1, "the first count stands");
+        // the second vote's bond comes back in plain USDC
+        uint256 before = usdc.balanceOf(dave.addr);
+        court.claim(second, dave.addr);
+        assertEq(usdc.balanceOf(dave.addr) - before, 2 * BOND);
+        // the first vote's winners split their pot and the disputer's bond
+        uint64[] memory first = _claimAll(id, _list(alice, bob, carol));
+        assertEq(first[0], (3 * BOND + 6 * BOND) / 2);
+        assertEq(first[1], (3 * BOND + 6 * BOND) / 2);
+        assertEq(first[2], 0);
+        vm.expectRevert(SealedCourt.NothingToClaim.selector);
+        court.reclaimDispute(id);
+        _assertPaidOut(1);
+    }
+
+    function test_dispute_ofACountThatDecidedNothing_letsASecondVoteDecide() public {
+        bytes32 id = _open();
+        vm.prank(carol.addr);
+        court.addReward(id, 10 * ONE);
+        vm.warp(t0 + 100);
+        _vote(id, alice, 1);
+        _vote(id, bob, 2);
+        vm.warp(t0 + 200);
+        court.sealTally(id); // two voters: no quorum, INVALID for now
+
+        uint256 erinBefore = usdc.balanceOf(erin.addr);
+        bytes32 second = _dispute(id, erin);
+        _vote(second, dave, 1);
+        _vote(second, erin, 1);
+        _vote(second, mallory, 1);
+        vm.warp(block.timestamp + WINDOW);
+        _count(second);
+
+        (bool resolved, uint8 outcome) = court.resultOf(id);
+        assertTrue(resolved);
+        assertEq(outcome, 1);
+        // the first vote stays refunded: bonds and reward go back as they were
+        uint256 a = usdc.balanceOf(alice.addr);
+        court.claim(id, alice.addr);
+        court.claim(id, bob.addr);
+        assertEq(usdc.balanceOf(alice.addr) - a, BOND);
+        vm.prank(carol.addr);
+        court.reclaimReward(id);
+        // the second vote's winners split their own bonds, and the disputer gets the dispute bond back
+        uint64[] memory again = _claimAll(second, _list(dave, erin, mallory));
+        assertEq(again[0], 2 * BOND);
+        court.reclaimDispute(id);
+        assertEq(usdc.balanceOf(erin.addr), erinBefore - 2 * BOND);
+        _assertPaidOut(0);
+    }
+
+    function test_market_followsTheLastWord_notTheFirstCount() public {
+        VeiledMarkets.NewMarket memory p = _params(1000 * ONE, HALF, 100);
+        p.resolver = address(court);
+        p.tradingEnds = t0 + 1 days;
+        p.resolverData = abi.encode(t0 + 1 days, t0 + 2 days);
+        p.resolveBy = t0 + 6 days;
+        vm.prank(creator.addr);
+        uint256 id = markets.createMarket(p);
+        bytes32 q = markets.getMarket(id).questionId;
+
+        _order(alice, id, 100 * ONE, 0, 0, 0);
+        _run(id);
+        uint64 aliceYes = _yes(id, alice.addr);
+        uint64 aliceCash = _cash(alice.addr);
+
+        // three voters say NO
+        vm.warp(t0 + 1 days);
+        _vote(q, bob, 2);
+        _vote(q, carol, 2);
+        _vote(q, mallory, 2);
+        vm.warp(t0 + 2 days);
+        _count(q);
+
+        // disputed in time; the market waits for the second vote, which says YES
+        bytes32 second = _dispute(q, dave);
+        _vote(second, dave, 1);
+        _vote(second, erin, 1);
+        _vote(second, alice, 1);
+        _vote(second, bob, 2);
+        vm.warp(block.timestamp + 1 days - 1);
+        vm.expectRevert(VeiledMarkets.ResolverNotDone.selector);
+        markets.resolve(id);
+        vm.warp(block.timestamp + 1);
+        _count(second);
+
+        markets.resolve(id);
+        assertEq(markets.getMarket(id).outcome, 1);
+        markets.redeem(id, alice.addr);
+        assertEq(_cash(alice.addr), aliceCash + aliceYes);
     }
 }

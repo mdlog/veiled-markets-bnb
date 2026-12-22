@@ -136,14 +136,15 @@ assert.equal(await keeper.pots.read.fundedBy([potId, keeper.address]), 0n, 'the 
 assert.ok((await keeper.pots.read.seed()) > 19n * ONE / 10n, 'what the losing forecast forfeited is in the seed')
 log(`evidence pot paid: carol ${await paidOf(carol, 0)}, dave ${await paidOf(dave, 1)}, erin ${await paidOf(erin, 2)}; seed ${await keeper.pots.read.seed()}`)
 
-// ---------------------------------------------------------------- court question
+// ---------------------------------------------------------------- court question, disputed
+const DAY = 86_400
 const t = await chainNow(keeper)
 const cid = await createMarket(keeper, {
   question: 'Did the demo go well?',
   rules: 'Voters decide. YES if the demo went well.',
   resolver: { kind: 'court', opens: t + 60, closes: t + 120 },
   tradingEnds: t + 60,
-  resolveBy: t + 3600,
+  resolveBy: t + 5 * DAY,
   batchSeconds: 10,
   openingPercent: 30,
 })
@@ -154,33 +155,57 @@ assert.ok(c1.yes > 0n)
 await warp(60)
 const question = (await keeper.markets.read.getMarket([cid])).questionId
 const bond = await keeper.court.read.bond()
-const vote = async (c: Ctx, choice: bigint) => {
-  await mined(c, 'mint bond', c.usdc.write.mint([c.address, bond]))
-  await mined(c, 'approve court', c.usdc.write.approve([c.deployment.court, bond]))
+const window = Number(await keeper.court.read.disputeWindow())
+const vote = async (c: Ctx, id: `0x${string}`, choice: bigint, amount: bigint) => {
+  await mined(c, 'mint bond', c.usdc.write.mint([c.address, amount]))
+  await mined(c, 'approve court', c.usdc.write.approve([c.deployment.court, amount]))
   const { encryptedValues, inputProof } = await c.sdk.encrypt({
     values: [{ value: choice, type: 'euint8' }],
     contractAddress: c.deployment.court,
     userAddress: c.address,
   })
-  await mined(c, 'vote', c.court.write.vote([question, encryptedValues[0] as `0x${string}`, inputProof as `0x${string}`]))
+  await mined(c, 'vote', c.court.write.vote([id, encryptedValues[0] as `0x${string}`, inputProof as `0x${string}`]))
 }
-await vote(keeper, 1n)
-await vote(alice, 1n)
-await vote(bob, 2n)
+await vote(keeper, question, 1n, bond)
+await vote(alice, question, 1n, bond)
+await vote(bob, question, 2n, bond)
 const [aliceVote] = await reveal(alice, alice.deployment.court, [await alice.court.read.voteOf([question, alice.address])])
 assert.equal(aliceVote, 1n, 'a voter can read back their own ballot')
 const before = { alice: await cusdc(alice), bob: await cusdc(bob) }
 await warp(61)
-await tick(keeper) // counts, pays voters, resolves
+await tick(keeper) // counts: YES 2, NO 1
+let q = await keeper.court.read.questions([question])
+assert.deepEqual([q[3], q[8], q[9]], [1, 2, 1], 'the count says YES by two votes to one')
+assert.deepEqual(await keeper.court.read.resultOf([question]), [false, 0], 'a count can be disputed, so it is not the answer yet')
+assert.equal((await keeper.markets.read.getMarket([cid])).outcome, 0, 'and the market waits')
+
+// bob disputes: twice what the three voters bonded. A second vote opens, at twice the bond.
+const disputeBond = await bob.court.read.disputeBondOf([question])
+assert.equal(disputeBond, 6n * bond)
+await mined(bob, 'mint the dispute bond', bob.usdc.write.mint([bob.address, disputeBond]))
+await mined(bob, 'approve court', bob.usdc.write.approve([bob.deployment.court, disputeBond]))
+await mined(bob, 'bob disputes the count', bob.court.write.dispute([question]))
+const second = (await keeper.court.read.questions([question]))[16]
+await vote(keeper, second, 1n, 2n * bond)
+await vote(alice, second, 1n, 2n * bond)
+await vote(carol, second, 1n, 2n * bond)
+await vote(bob, second, 2n, 2n * bond)
+await tick(keeper)
+assert.equal((await keeper.markets.read.getMarket([cid])).outcome, 0, 'the market waits for the second vote')
+await warp(window + 1)
+await tick(keeper) // counts the second vote, pays the voters of both, resolves
 await tick(keeper) // pays traders
-const q = await keeper.court.read.questions([question])
-assert.equal(q[3], 1, 'the court said YES')
-assert.deepEqual([q[8], q[9]], [2, 1], 'two YES, one NO')
+q = await keeper.court.read.questions([question])
+assert.deepEqual(await keeper.court.read.resultOf([question]), [true, 1], 'the second vote confirmed YES')
+assert.equal(q[19], 4, "the disputer's bond went to the second vote's winners")
 assert.equal((await keeper.markets.read.getMarket([cid])).outcome, 1)
-// two winners split three bonds; alice also redeems her YES shares
-assert.equal((await cusdc(alice)) - before.alice, (bond * 3n) / 2n + c1.yes, 'alice: 1.5 bonds + 1 USDC per share')
-assert.equal((await cusdc(bob)) - before.bob, 0n, 'the losing voter gets nothing back')
-log(`court market resolved YES by 2 votes to 1; alice received ${(await cusdc(alice)) - before.alice}`)
+// alice: half of the first vote's three bonds, a third of the second vote's four double bonds and the dispute
+// bond, and 1 USDC per YES share
+const firstShare = (3n * bond) / 2n
+const secondShare = (4n * 2n * bond + disputeBond) / 3n
+assert.equal((await cusdc(alice)) - before.alice, firstShare + secondShare + c1.yes, 'alice: both winning shares and her YES shares')
+assert.equal((await cusdc(bob)) - before.bob, 0n, 'the voter who lost twice gets nothing back')
+log(`court market resolved YES after a dispute; alice received ${(await cusdc(alice)) - before.alice}`)
 
 for (const c of [keeper, alice, bob, carol, dave, erin]) c.sdk.terminate?.()
 log('END-TO-END OK')
