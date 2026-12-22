@@ -105,6 +105,41 @@ reported again after `T`. Chainlink's feeds on BSC testnet report every 30 secon
 2026-12-22), so a price market resolves up to an hour after its time, and the recurring price rounds are hourly, not
 every few minutes. The contract needs no change for a faster feed.
 
+## Evidence pots
+
+A market's price says what traders believe. A pot pays people and agents to say what they know, and shows the
+result as a second public number next to the price: the crowd forecast.
+
+- **A pot** belongs to one market. Anyone opens one with a subsidy; anyone can add to it. It fixes a stake, an entry
+  fee of at most a tenth of the stake (it joins the subsidy), a cutoff no later than the end of trading, and an epoch.
+- **An item** is a forecast (the probability of YES, in basis points, encrypted), the stake and fee in plain USDC, and
+  the hash of the sender's written reasons. The contract notes the market's price at that moment: the item's baseline.
+- **Nobody can read a forecast**, the pot's funder and us included. That replaces a judge's "duplicate" verdict: a
+  forecast cannot be copied because it cannot be seen. Only the sum of all forecasts is opened, once an epoch, and only
+  when three forecasts have joined that no earlier sum held. The mean is the crowd forecast.
+- **The outcome is the judge.** With `Q(p, YES) = 1 − (1 − p)²` and `Q(p, NO) = 1 − p²`, an item's credit is
+  `Q(forecast) − Q(baseline)`: what it knew beyond the price. It is paid `stake × (1 + r × credit)` when the credit is
+  positive and `stake × (1 + credit)` when it is negative, computed on ciphertext and sent as a confidential transfer,
+  so nobody sees who gained. `r = min(1, subsidy / (stake × sum of positive credits))` keeps all gains inside the
+  subsidy. The rule is proper: an honest forecast has the highest expected payment, and two forecasts on both sides of
+  the price never come out ahead (`testFuzz_forecastingBothSides_neverComesOutAhead`).
+- **Two sums decide everything.** When the market resolves, the contract opens the sum of the positive credits and the
+  sum of all credits for the outcome, with KMS signatures it checks, and from them the public multipliers every claim
+  uses. No single forecast is opened.
+- **Reasons are published on chain** after the cutoff, in a transaction that is checked against the hash. An item
+  with reasons is paid only once they are public. A sender may also open their own forecast, to build a record.
+- **Where the money goes.** Gains come from the subsidy only. What the items did not gain goes back to the funders in
+  proportion. What losing items forfeit, and unspent fees, stay in the contract as the seed: the owner can put it into
+  a pot and nothing else. An INVALID market returns every stake and the whole subsidy.
+
+Limits, stated: a party that sends every other forecast in an opening can work out the remaining one (it costs them
+the fees, and their own forecasts are scored too); when the subsidy is oversubscribed gains are scaled down and
+losses are not, which pulls an honest forecast a little toward the price; a pot is only as sound as its market's
+timing, because a market that keeps trading after its answer is known lets a late forecast be certain.
+
+Measured encrypted compute: sending an item 3.1 million units, a claim 3.2 million, against a limit of 20 million a
+transaction.
+
 ## Who can decrypt what
 
 | Value | While open | After | Who |
@@ -141,7 +176,8 @@ withdrawing.
 
 - `contracts/`: `VeiledMarkets` (markets, batches, orders, redemption), `BatchMath` (pure pricing), `ChainlinkResolver`,
   `SealedCourt`. No proxy: the code that is verified is the code that runs. Resolvers are separate contracts behind a
-  two-function interface, on an allowlist. `VeiledLens` is a read-only helper with no rights: it returns what a screen
+  two-function interface, on an allowlist. `EvidencePots` is a separate contract that only reads the markets (a
+  price, an end of trading, an outcome). `VeiledLens` is a read-only helper with no rights: it returns what a screen
   needs (a page of markets, the markets still running, a market's batches, a wallet's handles) in one call.
 - `keeper/`: closes and clears batches, fills orders, refunds a batch whose totals never came, opens the hourly price
   rounds, submits feed rounds, opens court counts, redeems and pays out. It holds no rights: every call it makes is

@@ -20,7 +20,7 @@ design does not have (a zero-knowledge pool, a relayer, an AI judge).
 | C3 | A reading can be run again, and what it read is kept | Met for price markets | The contract stores the round it accepted; anyone can read the same round from the feed. No AI reads anything |
 | C4 | Money can always leave | Part | No key can pause an exit, and every market ends without one (GOV-7, RES-9). But a market that cannot be decided pays shares at the last price; it does not return what each trader paid (RES-9) |
 | C5 | Nobody can link a position to a wallet | Different claim | Wallets are public here by design. What is hidden is the side, the size and the direction of every order, and every balance. The table in the README says who can decrypt each value |
-| C6 | Payments for information are computed by the program | In progress | Evidence pots are being built for this chain (see "Evidence" below) |
+| C6 | Payments for information are computed by the program | Met | Evidence pots: a formula over opened sums and the item's own ciphertext (see "Evidence" below) |
 | C7 | The code and the keys have been checked by people who are not us | Open | No external audit. One owner key on testnet |
 | C8 | The venue keeps working when a part fails, and says how well | Part | Every keeper step is public and has a button in the app; each failure has a refund path with a test. No published service targets |
 
@@ -29,7 +29,7 @@ design does not have (a zero-knowledge pool, a relayer, an AI judge).
 | ID | Requirement | Here | Evidence, or what is missing |
 |---|---|---|---|
 | GOV-1 | The owner is a multisig | Open | One deployer key on testnet. Ownership is two-step (`Ownable2Step`), and `Deploy.s.sol` hands it to `OWNER` when set |
-| GOV-2, GOV-5 | Settings that touch money or outcomes wait for a timelock | Open | The three owner powers act at once: `setPaused`, `setResolver`, `ChainlinkResolver.setFeed`. A timelock contract in front of them is the next contract change |
+| GOV-2, GOV-5 | Settings that touch money or outcomes wait for a timelock | Open | The four owner powers act at once: `setPaused`, `setResolver`, `ChainlinkResolver.setFeed`, `EvidencePots.seedPot`. A timelock contract in front of them is the next contract change |
 | GOV-3 | Verified builds | Open until deployment | `bytecode_hash = "none"` and pinned compiler settings make the build repeatable; verification on Sourcify is a step of the deployment |
 | GOV-4 | Roles are split and narrow; the keeper has no power an anonymous wallet lacks | Part | The keeper holds no role: every call it makes is open to anyone. There is no separate guardian that can only pause: the owner pauses |
 | GOV-6 | The admin cannot name a winner | Met | No such function exists. A market keeps the resolver it was created with, and a price question keeps its feed and strike: the two allowlists gate new markets only |
@@ -85,24 +85,26 @@ pays each item by how far it moved the forecast toward the outcome. Its standard
 real money: one judge, run by the operator (EVD-1); a verdict nobody can appeal (EVD-2); an operator that can read an
 item before it is public (EVD-5); forfeits that reach the party that runs the judge (EVD-7).
 
-Not in this build on 22 December 2026. It is being built in a form that removes the judge instead of multiplying it:
+This build keeps the pot, the stake, the scoring rule and the subsidy cap, and removes the judge instead of
+multiplying it (`contracts/src/EvidencePots.sol`, [the design](DESIGN.md#evidence-pots)): an item is a sealed forecast
+with the hash of its reasons, the outcome scores it against the market's price when it was sent, and only sums are
+ever opened.
 
-- An item is a sealed forecast (an encrypted probability), a stake, and the hash of its written reasons.
-- Nobody can read a forecast, so nobody can copy one. That replaces the judge's "duplicate" verdict.
-- The contract opens only the sum of the forecasts, a few at a time: a public crowd forecast next to the price.
-- At the result, each item is paid by the same quadratic scoring rule, computed on ciphertext against the market
-  price at the moment it was sent. The outcome is the judge.
-- Reasons are published on chain after the cutoff, checked against their hash.
+| ID | Requirement | Here | Evidence, or what is missing |
+|---|---|---|---|
+| C6 | Payments are computed by the program; nobody can void, redirect or delay one | Met | The payment is a formula over two opened sums and the item's own ciphertext; no function changes it. `test_yes_paysEachItemByTheScoringRule`, `test_no_isTheMirrorImage`, `test_scores_needTheSignedSums` |
+| EVD-1, EVD-2, EVD-4, EVD-8 | Three judges, an appeal, a judging fee, a queue that keeps up | Does not apply | There is no judge, so no verdict to appeal and no queue |
+| EVD-3 | Good evidence pays more than it costs; anyone can fund | Met | A stake per pot between 1 and 500 USDC and a subsidy anyone can add to: `test_open_takesTheSubsidy_andAnyoneCanAddToIt`. Gains never exceed it: `test_gainsNeverExceedTheSubsidy` |
+| EVD-5 | Nobody at an operator can read an item before it is public | Met | The forecast is readable by its sender alone; the reasons are a hash until the cutoff: `test_commit_takesStakeAndFee_andOnlyTheSenderCanReadTheForecast`, `test_forecast_opensOnlyTheMean_ofAtLeastThreeNewItems` |
+| EVD-6 | Items are kept without us | Met | Reasons are published in a transaction and checked against their hash: `test_reasons_arePublishedAfterTheCutoff_andAnItemWithReasonsIsPaidOnlyThen`. Text on a chain cannot be removed; an interface can decline to show it |
+| EVD-7 | A forfeit never reaches a party that runs a judge | Met | Forfeits go to the seed, which can only be put into a pot: `test_funders_getBackWhatTheItemsDidNotGain_andForfeitsGoToTheSeed`, `test_seed_canOnlyGoIntoAPot_andOnlyTheOwnerDirectsIt` |
+| EVD-9 | Anyone can open a pot | Met | `open` is permissionless, and a market can have several |
+| EVD-10 | Records are public | Part | A sender can open their own forecast after the cutoff: `test_aSenderCanOpenTheirOwnForecast_afterTheCutoff`. There is no board yet |
+| — | The pot always covers what it owes | Met | `testFuzz_thePotCoversEveryClaim`: random forecasts, prices, outcomes and subsidies; every item and funder is paid and the seed is still covered |
 
-| ID | Requirement | Planned | 
-|---|---|---|
-| EVD-1, EVD-2, EVD-4, EVD-8 | Three judges, an appeal, a judging fee, a queue that keeps up | No judge, so no verdict to appeal and no queue |
-| EVD-3 | Good evidence pays more than it costs; anyone can fund | A stake per pot, a subsidy anyone can add to |
-| EVD-5 | Nobody at an operator can read an item early | The forecast is encrypted to its sender; the reasons are a hash until the cutoff |
-| EVD-6 | Items are kept without us | Reasons are published in a transaction |
-| EVD-7 | A forfeit never reaches a party that runs a judge | Forfeits stay in the contract and can only seed later pots |
-| EVD-9 | Anyone can open a pot | Yes |
-| EVD-10 | Records are public | Opt-in: a sender can open their own forecast after the result |
+What the removal costs: a forecast is a number, so a fact has to be turned into a probability by its sender, and the
+public sees the crowd's number during the market and the written reasons only after the cutoff. Limits are listed in
+the design.
 
 ## Markets and economics
 
@@ -153,6 +155,7 @@ Does not apply: a trader signs and sends every transaction. There is no relayer 
 | Key | Holder on testnet | Can | Cannot |
 |---|---|---|---|
 | Owner of `VeiledMarkets` | The deployer | Stop new markets and new orders; allow or remove a resolver for new markets | Name a winner; touch a market's resolver, fee or rules; pause an exit; move collateral; decrypt anything |
+| Owner of `EvidencePots` | The deployer | Put the seed (forfeits and unspent fees) into a pot | Withdraw the seed; touch a pot's stakes, subsidy or scores; read a forecast |
 | Owner of `ChainlinkResolver` | The deployer | Allow or remove a feed for new questions | Change the feed, strike or time of an open question; choose a round |
 | `SealedCourt`, `VeiledLens` | No owner | — | — |
 | Keeper | Us | Nothing an anonymous wallet cannot | — |
@@ -162,7 +165,7 @@ Does not apply: a trader signs and sends every transaction. There is no relayer 
 
 ## What is being worked on, in order
 
-1. Evidence pots (the section above).
+1. Evidence pots in the web app, and a public board of opened forecasts (EVD-10).
 2. A timelock in front of the owner powers, with a guardian that can only pause (GOV-2, GOV-4, GOV-5, ORC-4).
 3. A dispute round for the sealed court (C2, RES-4).
 4. Deployment to BSC testnet with verified sources (GOV-3) and an end-to-end run on record (REL-3).

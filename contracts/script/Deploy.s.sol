@@ -6,11 +6,12 @@ import {VeiledMarkets} from "../src/VeiledMarkets.sol";
 import {ChainlinkResolver} from "../src/resolvers/ChainlinkResolver.sol";
 import {SealedCourt} from "../src/resolvers/SealedCourt.sol";
 import {VeiledLens} from "../src/VeiledLens.sol";
+import {EvidencePots} from "../src/EvidencePots.sol";
 import {IConfidentialToken} from "../src/interfaces/IConfidentialToken.sol";
 import {MockUSDC, MockCUSDC, MockFeed} from "../test/mocks/Mocks.sol";
 
-/// @notice Deploys the markets, the two resolvers and (on a local node only) the mock tokens and feeds, and writes
-///         the addresses to deployments/<chainId>.json.
+/// @notice Deploys the markets, the two resolvers, the lens, the evidence pots and (on a local node only) the mock
+///         tokens and feeds, and writes the addresses to deployments/<chainId>.json.
 ///
 ///         BSC testnet:  forge script script/Deploy.s.sol --rpc-url bsc_testnet --account <keystore> --broadcast
 ///         Local anvil:  forge script script/Deploy.s.sol --rpc-url anvil --private-key <anvil key> --broadcast
@@ -52,6 +53,7 @@ contract Deploy is Script {
         ChainlinkResolver chainlink = new ChainlinkResolver(owner, feeds);
         SealedCourt court = new SealedCourt(token, COURT_BOND, COURT_QUORUM);
         VeiledLens lens = new VeiledLens(markets, chainlink, court);
+        EvidencePots pots = new EvidencePots(markets, owner);
         markets.setResolver(address(chainlink), true);
         markets.setResolver(address(court), true);
         if (owner != msg.sender) markets.transferOwnership(owner); // the new owner still has to accept
@@ -64,6 +66,7 @@ contract Deploy is Script {
         vm.serializeAddress(j, "chainlinkResolver", address(chainlink));
         vm.serializeAddress(j, "court", address(court));
         vm.serializeAddress(j, "lens", address(lens));
+        vm.serializeAddress(j, "pots", address(pots));
         vm.serializeAddress(j, "token", address(token));
         vm.serializeAddress(j, "usdc", token.underlying());
         vm.serializeAddress(j, "feedBtc", feeds[0]);
@@ -74,5 +77,6 @@ contract Deploy is Script {
         console2.log("markets", address(markets));
         console2.log("chainlinkResolver", address(chainlink));
         console2.log("court", address(court));
+        console2.log("pots", address(pots));
     }
 }

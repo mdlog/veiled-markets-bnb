@@ -15,6 +15,7 @@ const sources = {
   veiledLensAbi: out('VeiledLens.sol', 'VeiledLens'),
   chainlinkResolverAbi: out('ChainlinkResolver.sol', 'ChainlinkResolver'),
   sealedCourtAbi: out('SealedCourt.sol', 'SealedCourt'),
+  evidencePotsAbi: out('EvidencePots.sol', 'EvidencePots'),
   // The confidential token: OpenZeppelin's ERC-7984 ERC-20 wrapper, the contract Zama's cUSDCMock is built from.
   confidentialTokenAbi: out('Mocks.sol', 'MockCUSDC'),
   // Plain test USDC with a public mint.
@@ -35,7 +36,7 @@ for (const chainId of [97, 31337]) {
 }
 const deploymentsTs =
   header +
-  `\nexport interface Deployment {\n  chainId: number\n  block: number\n  markets: \`0x\${string}\`\n  lens: \`0x\${string}\`\n` +
+  `\nexport interface Deployment {\n  chainId: number\n  block: number\n  markets: \`0x\${string}\`\n  lens: \`0x\${string}\`\n  pots: \`0x\${string}\`\n` +
   `  chainlinkResolver: \`0x\${string}\`\n  court: \`0x\${string}\`\n  token: \`0x\${string}\`\n  usdc: \`0x\${string}\`\n` +
   `  feedBtc: \`0x\${string}\`\n  feedEth: \`0x\${string}\`\n  feedBnb: \`0x\${string}\`\n  owner: \`0x\${string}\`\n}\n` +
   `\n/** null: not deployed on that chain yet. 31337 is a developer's local node and changes with every local deploy. */\n` +

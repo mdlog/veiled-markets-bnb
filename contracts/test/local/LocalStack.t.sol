@@ -12,7 +12,10 @@ contract LocalStackTest is TestFhevm {
             vm.skip(true);
             return;
         }
-        fhevm.createSelectFork(getFhevmChain("anvil"));
+        // scripts/local.sh passes the node it prepares; without it, the "anvil" endpoint of foundry.toml
+        FhevmChain memory chain = getFhevmChain("anvil");
+        chain.rpcUrl = vm.envOr("ANVIL_RPC_URL", chain.rpcUrl);
+        fhevm.createSelectFork(chain);
         assertGt(block.chainid, 0);
     }
 }

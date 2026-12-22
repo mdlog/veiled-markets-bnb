@@ -2,11 +2,12 @@
 // ciphertexts through the SDK, the keeper doing every step. Exits non-zero if any amount is off.
 //   anvil  +  LOCAL_STACK=1 forge test --match-path test/local/LocalStack.t.sol  +  forge script script/Deploy.s.sol
 //   npm run e2e
-import { parseAbi } from 'viem'
+import { keccak256, parseAbi, toHex } from 'viem'
 import assert from 'node:assert/strict'
 import { chainNow, connect, fundWithCusdc, LOCAL_KEYS, log, mined, network, ONE, placeOrder, reveal, type Ctx } from './chain.js'
 import { tick } from './keeper.js'
 import { createMarket } from './markets.js'
+import { openPot, reasonsText, sendForecast } from './pots.js'
 
 if (network !== 'local') throw new Error('the end-to-end run moves the clock: local node only')
 
@@ -14,6 +15,11 @@ const keeper = connect(LOCAL_KEYS[0]!)
 const alice = connect(LOCAL_KEYS[1]!)
 const bob = connect(LOCAL_KEYS[2]!)
 const feedAbi = parseAbi(['function push(int256 answer, uint256 updatedAt)'])
+// three more wallets for the evidence pot, so that its payments do not mix with the traders' balances
+const [carol, dave, erin] = ['carol', 'dave', 'erin'].map((name) => connect(keccak256(toHex(`veiled-e2e-${name}`)))) as [Ctx, Ctx, Ctx]
+for (const c of [carol, dave, erin]) {
+  await keeper.publicClient.request({ method: 'anvil_setBalance' as never, params: [c.address, '0x56BC75E2D63100000'] as never })
+}
 
 async function warp(seconds: number) {
   await keeper.publicClient.request({ method: 'evm_increaseTime' as never, params: [seconds] as never })
@@ -45,6 +51,16 @@ const id = await createMarket(keeper, {
   batchSeconds: 10,
 })
 
+// an evidence pot on the market: three sealed forecasts against a price of 50%, one of them with written reasons
+const potId = await openPot(keeper, { market: id, cutoff: now + 200, epochSeconds: 60 })
+const reasons = reasonsText('The feed printed 88,400 a minute ago and has not been below the line today.', ['https://data.chain.link/'])
+const items = [await sendForecast(carol, potId, 80, reasons), await sendForecast(dave, potId, 20), await sendForecast(erin, potId, 60)]
+assert.deepEqual(items, [0, 1, 2])
+const sealed = await keeper.pots.read.getItems([potId, 0, 3])
+assert.equal(sealed[0]!.baseline, 5000, 'an item is scored against the price when it was sent')
+assert.equal((await reveal(carol, carol.deployment.pots, [sealed[0]!.forecast]))[0], 8000n, 'a sender can read back their own forecast')
+await assert.rejects(reveal(dave, dave.deployment.pots, [sealed[0]!.forecast]), 'nobody else can')
+
 await fundWithCusdc(alice, 1000n * ONE)
 await fundWithCusdc(bob, 1000n * ONE)
 const start = { alice: await cusdc(alice), bob: await cusdc(bob) }
@@ -57,6 +73,9 @@ await runBatch(10)
 
 const b1 = await keeper.markets.read.getBatch([id, 1])
 assert.equal(b1.state, 2, 'batch 1 cleared')
+const crowd = await keeper.pots.read.getPot([potId])
+assert.deepEqual([crowd.forecast, crowd.forecastItems], [5333, 3], 'the keeper opened the mean of the three forecasts, and only the mean')
+log(`crowd forecast opened: ${(crowd.forecast / 100).toFixed(1)}% from ${crowd.forecastItems} sealed forecasts`)
 const price1 = Number(b1.price) / 1e18
 const a1 = await shares(alice, id)
 const o1 = await shares(bob, id)
@@ -96,6 +115,26 @@ assert.equal(await cusdc(alice), aliceCash + a2.yes, 'each YES share paid 1 USDC
 assert.equal(await cusdc(bob), start.bob - 30n * ONE, 'NO shares paid nothing')
 assert.equal(k.creatorPaid, true)
 log(`price market resolved YES: alice ${await cusdc(alice)}, bob ${await cusdc(bob)}`)
+
+// the pot: by now the keeper has taken the outcome and fixed the scores; the next pass pays
+const paidOf = async (c: Ctx, index: number) => {
+  const item = (await keeper.pots.read.getItems([potId, index, 1]))[0]!
+  return item.claimed ? (await reveal(c, c.deployment.pots, [item.paid]))[0]! : null
+}
+await tick(keeper)
+const scored = await keeper.pots.read.getPot([potId])
+assert.equal(scored.scored, true, 'the pot was scored')
+assert.deepEqual([scored.pos, scored.neg], [30_000_000n, 39_000_000n], 'credits: +0.21 and +0.09 against -0.39')
+assert.equal(await paidOf(carol, 0), null, 'an item with reasons waits until they are published')
+const near = (got: bigint | null, want: bigint, what: string) => assert.ok(got !== null && got - want <= 2n && want - got <= 2n, `${what}: ${got} vs ${want}`)
+near(await paidOf(dave, 1), (5n * ONE * 61n) / 100n, 'a forecast of 20% lost 39% of its stake')
+near(await paidOf(erin, 2), (5n * ONE * 109n) / 100n, 'a forecast of 60% gained 9% of its stake')
+await mined(carol, 'carol publishes her reasons', carol.pots.write.publishReasons([potId, 0, reasons]))
+await tick(keeper)
+near(await paidOf(carol, 0), (5n * ONE * 121n) / 100n, 'a forecast of 80% gained 21% of its stake')
+assert.equal(await keeper.pots.read.fundedBy([potId, keeper.address]), 0n, 'the opener got the unspent subsidy back')
+assert.ok((await keeper.pots.read.seed()) > 19n * ONE / 10n, 'what the losing forecast forfeited is in the seed')
+log(`evidence pot paid: carol ${await paidOf(carol, 0)}, dave ${await paidOf(dave, 1)}, erin ${await paidOf(erin, 2)}; seed ${await keeper.pots.read.seed()}`)
 
 // ---------------------------------------------------------------- court question
 const t = await chainNow(keeper)
@@ -143,6 +182,6 @@ assert.equal((await cusdc(alice)) - before.alice, (bond * 3n) / 2n + c1.yes, 'al
 assert.equal((await cusdc(bob)) - before.bob, 0n, 'the losing voter gets nothing back')
 log(`court market resolved YES by 2 votes to 1; alice received ${(await cusdc(alice)) - before.alice}`)
 
-for (const c of [keeper, alice, bob]) c.sdk.terminate?.()
+for (const c of [keeper, alice, bob, carol, dave, erin]) c.sdk.terminate?.()
 log('END-TO-END OK')
 process.exit(0)

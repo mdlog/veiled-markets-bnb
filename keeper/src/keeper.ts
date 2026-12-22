@@ -3,6 +3,7 @@
 // resolve markets and pay everybody. It holds no special rights: every call here is open to any account.
 import type { Address, Hex } from 'viem'
 import { chainNow, log, mined, ZERO_HANDLE, type Ctx } from './chain.js'
+import { tickPots } from './pots.js'
 
 const SEALED = 1
 const CLEARED = 2
@@ -32,6 +33,8 @@ export async function tick(ctx: Ctx): Promise<void> {
       await guarded(v.id, () => finishMarket(ctx, v.id, v.market.batch, memoOf(v.id)))
     }
   }
+  // evidence pots: crowd forecasts to open, results to score, items to pay
+  await tickPots(ctx)
 }
 
 async function guarded(id: bigint, run: () => Promise<void>) {

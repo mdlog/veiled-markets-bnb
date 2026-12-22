@@ -34,6 +34,10 @@ pool, not a market: nobody can read the odds and nobody can trade on news. The p
   encrypted and only their owner can decrypt them.
 - **Markets resolve without a trusted operator:** from a Chainlink price feed checked on chain, or by a **sealed
   court** where bonded voters cast encrypted ballots and only the two counts are opened.
+- **Information is paid for, with no judge.** In an **evidence pot** an agent or a person stakes a sealed forecast (an
+  encrypted probability) with the hash of their written reasons. Nobody can read a forecast, so nobody can copy one;
+  only the crowd's mean is opened. At the result each forecast is paid by a scoring rule computed on ciphertext against
+  the market's price when it was sent, and the reasons are published on chain.
 
 ## Who can decrypt what
 
@@ -46,6 +50,10 @@ pool, not a market: nobody can read the odds and nobody can trade on news. The p
 | The noise fund's order, shares and cash | Encrypted | Encrypted | Nobody |
 | A court ballot | Encrypted | Encrypted | The voter |
 | The court's two counts | Encrypted until voting ends | Public | Everyone |
+| A forecast in an evidence pot | Encrypted | Encrypted | Its sender; everyone, if the sender opens it after the cutoff |
+| The sum of a pot's forecasts | Encrypted until three new ones have joined | Public | Everyone |
+| What a forecast was paid | — | Encrypted | Its sender |
+| The reasons behind a forecast | A hash | Public once published | Everyone |
 
 **Public by design, and said so in the app:** the wallet that sent an order, when, and to which market; how many
 traders a batch has; prices, reserves and the fee; a market's liquidity and the size of its noise fund; shielding
@@ -113,12 +121,14 @@ order of zero instead of reverting, so a failed transaction never leaks a balanc
 | `contracts/src/BatchMath.sol` | The clearing price and the fill multipliers, in clear integers |
 | `contracts/src/resolvers/ChainlinkResolver.sol` | "Is the price above the strike at time T?", checked on chain |
 | `contracts/src/resolvers/SealedCourt.sol` | Bonded voters, encrypted ballots, only the counts opened |
+| `contracts/src/EvidencePots.sol` | Sealed, staked forecasts on a market: a public crowd forecast, payment by a scoring rule on ciphertext |
 | `contracts/src/VeiledLens.sol` | Read-only helper: one call per screen |
-| `contracts/test/` | 58 tests: unit, fuzz, a stateful solvency fuzz, measured encrypted-compute cost |
+| `contracts/test/` | 77 tests: unit, fuzz, stateful solvency fuzzes, measured encrypted-compute cost |
 | `keeper/` | The service that seals, clears, fills and resolves (TypeScript, viem, Zama SDK) |
-| `app/` | The web app (React, Vite, viem, Zama SDK) |
+| `app/` | The web app (React, Vite, viem, Zama SDK). Evidence pots are in the contracts and the keeper today; their screens are not built yet |
 | `scripts/local.sh` | A complete local chain in one command |
 | `docs/DESIGN.md` | The mechanism, the measurements behind it, and the approaches that were rejected |
+| `docs/MAINNET-READINESS.md` | A production standard applied row by row: what is met, by which test, and what is open |
 
 ## Run it locally
 
@@ -127,7 +137,7 @@ You need Foundry and Node 22.
 ```sh
 # 1. a local chain with the cleartext FHEVM stack, the contracts, mock USDC and mock price feeds
 anvil --chain-id 31337                      # in its own terminal
-(cd contracts && npm install --legacy-peer-deps)
+(cd contracts && npm ci)
 scripts/local.sh
 
 # 2. the keeper: seals, clears, fills, resolves; keeps an hourly price round open
@@ -143,8 +153,8 @@ On a local node the app's burner wallet is funded by the node, so no browser wal
 ## Tests
 
 ```sh
-(cd contracts && forge test)                # 58 tests; the first build takes a few minutes (via-IR)
-(cd keeper && npm run e2e)                  # local chain: a price market and a court market, three wallets, the keeper
+(cd contracts && forge test)                # 77 tests; the first build takes a few minutes (via-IR)
+(cd keeper && npm run e2e)                  # local chain: a price market with an evidence pot, a court market, the keeper
 (cd app && npm test)                        # components, the privacy meter, the mock's batch engine
 ```
 
@@ -170,8 +180,8 @@ to be true before real money, in order:
    USDC or USDT with its own audit.
 3. **Zama mainnet relayer access.** The mainnet relayer needs an API key and must be proxied by a backend; on testnet
    the browser talks to it directly.
-4. **Governance of the three owner powers** (pause, the resolver allowlist, the feed allowlist): a multisig with a
-   timelock. Ownership is already two-step.
+4. **Governance of the four owner powers** (pause, the resolver allowlist, the feed allowlist, where the evidence
+   pots' seed goes): a multisig with a timelock. Ownership is already two-step.
 5. **Keeper redundancy.** Every step is public, so more than one independent keeper can run; fees could reward them.
 6. **Limits found in testing:** a transaction fills at most four orders (encrypted-compute limit), so a very large
    batch is filled over several transactions; the core contract has about 0.7 KB of code size left.
@@ -194,8 +204,9 @@ that hides everyone else.
 
 ## Not in this version
 
-Limit prices, markets with more than two outcomes, parlays, a protocol fee, decoy orders across several markets, and
-hiding the wallet address itself (which needs a relayer or a shielded pool on top).
+Limit prices, markets with more than two outcomes, parlays, a protocol fee, decoy orders across several markets,
+hiding the wallet address itself (which needs a relayer or a shielded pool on top), and any AI that judges evidence
+or resolves a market: here the outcome scores a forecast and no model decides anything.
 
 ## License
 

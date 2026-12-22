@@ -58,7 +58,7 @@ exists to produce.
 **Confidentiality design, in one table.** See the README: for every value, whether it is encrypted while the market
 runs and afterwards, and exactly who can decrypt it. Wallet addresses are public and the app says so.
 
-**Why it is ready to grow.** 58 contract tests including a stateful solvency fuzz and measured encrypted-compute
+**Why it is ready to grow.** 77 contract tests including stateful solvency fuzzes and measured encrypted-compute
 budgets per call; every keeper step is a public function with a button in the app; every failure (keeper down,
 decryption late, noise fund empty, resolver silent) has a refund path that needs no admin; the owner can pause new
 orders but can never block cancelling, redeeming or withdrawing.
@@ -94,7 +94,7 @@ Foundry; TypeScript keeper with viem and `@zama-fhe/sdk`; React and Vite app wit
 | 2:10 | The explorer page of that order transaction: only ciphertext | "And this is what the explorer shows of that trade." |
 | 2:20 | A court market: encrypted ballot, the tally opening | "Markets settle without us. A Chainlink feed checked on chain, or a sealed court: bonded voters, encrypted ballots, only the count is opened." |
 | 2:40 | Redeem; unshield | "The market resolves, I redeem, the payout is an encrypted transfer, and I unshield when I choose." |
-| 2:50 | README table "Who can decrypt what"; tests passing | "Every value, and who can read it, is in one table. Fifty-eight tests, a public keeper, a refund path for every failure. Veiled Markets: public prices, sealed orders." |
+| 2:50 | README table "Who can decrypt what"; tests passing | "Every value, and who can read it, is in one table. Seventy-seven tests, a public keeper, a refund path for every failure. Veiled Markets: public prices, sealed orders." |
 
 ## X thread
 

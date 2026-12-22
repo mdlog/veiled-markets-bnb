@@ -23,6 +23,7 @@ import {
   veiledLensAbi,
   chainlinkResolverAbi,
   sealedCourtAbi,
+  evidencePotsAbi,
   confidentialTokenAbi,
   usdcAbi,
   priceFeedAbi,
@@ -36,6 +37,7 @@ export interface Deployment {
   chainId: number
   markets: Address
   lens: Address
+  pots: Address
   chainlinkResolver: Address
   court: Address
   token: Address
@@ -129,6 +131,7 @@ export function connect(key: Hex, deployment = loadDeployment()) {
     lens: getContract({ address: deployment.lens, abi: veiledLensAbi, client }),
     chainlink: getContract({ address: deployment.chainlinkResolver, abi: chainlinkResolverAbi, client }),
     court: getContract({ address: deployment.court, abi: sealedCourtAbi, client }),
+    pots: getContract({ address: deployment.pots, abi: evidencePotsAbi, client }),
     token: getContract({ address: deployment.token, abi: confidentialTokenAbi, client }),
     usdc: getContract({ address: deployment.usdc, abi: usdcAbi, client }),
     feed: (address: Address) => getContract({ address, abi: priceFeedAbi, client }),
