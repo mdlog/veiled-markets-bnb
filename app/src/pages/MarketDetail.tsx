@@ -5,6 +5,7 @@ import { AppShell } from '@/components/AppShell'
 import { EmptyState } from '@/components/EmptyState'
 import { BatchStrip } from '@/components/market/BatchStrip'
 import { ChainSees } from '@/components/market/ChainSees'
+import { CrowdLine, EvidencePanel } from '@/components/market/EvidencePanel'
 import { KeeperFallback } from '@/components/market/KeeperFallback'
 import { MarketFacts } from '@/components/market/MarketFacts'
 import { OrderPanel } from '@/components/market/OrderPanel'
@@ -13,8 +14,10 @@ import { ResolutionPanel } from '@/components/market/ResolutionPanel'
 import { RulesCard } from '@/components/market/RulesCard'
 import { PriceChart } from '@/components/PriceChart'
 import { ResolverBadge } from '@/components/ResolverBadge'
+import { Notice } from '@/components/ui/kit'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { api, type Market } from '@/lib/api'
+import { courtStage } from '@/lib/court'
 import { formatCents, formatCompact, formatDuration } from '@/lib/format'
 import { nextMoment, phaseOf, statusOf } from '@/lib/market'
 import { useLastReceipt } from '@/lib/receipts'
@@ -65,12 +68,30 @@ function Header({ market, now }: { market: Market; now: number }) {
           label={next ? next.label : market.outcome === 'open' ? 'Status' : 'Outcome'}
           sub={phase === 'trading' ? 'then it waits for its answer' : !next && market.outcome === 'open' && market.resolver.kind === 'chainlink' ? 'up to an hour after its time' : undefined}
         >
-          {next ? formatDuration(next.at - now) : market.outcome === 'open' ? (market.resolver.kind === 'chainlink' ? 'Feed pending' : market.resolver.tally ? 'Counted' : 'Counting') : market.outcome.toUpperCase()}
+          {next
+            ? formatDuration(next.at - now)
+            : market.outcome !== 'open'
+              ? market.outcome.toUpperCase()
+              : market.resolver.kind === 'chainlink'
+                ? 'Feed pending'
+                : // a court's count is not shown as the answer here: the market has none until the court's last word
+                  courtStage(market.resolver, now) === 'final'
+                  ? 'Resolving'
+                  : 'Counting'}
         </Tile>
         <Tile icon={<Users className="h-3 w-3" />} label="In the open batch" sub="their orders are sealed">
           {market.openBatch.traders} <span className="text-xs font-normal text-muted">{market.openBatch.traders === 1 ? 'trader' : 'traders'}</span>
         </Tile>
       </div>
+      <CrowdLine market={market} now={now} />
+      {market.paused && (
+        <Notice tone="warn" className="mt-3" title="New orders are paused">
+          The governor’s guardian has paused new markets, new orders and new forecasts. Leaving is never paused: you can still cancel an open order, settle, redeem and claim.{' '}
+          <Link to="/governance" className="font-semibold text-white underline decoration-dotted underline-offset-2">
+            Who can pause, and who can lift it
+          </Link>
+        </Notice>
+      )}
     </section>
   )
 }
@@ -169,6 +190,7 @@ export default function MarketDetail() {
             />
             <ChainSees market={m} position={position} receipt={receipt} />
             <RulesCard market={m} />
+            <EvidencePanel market={m} now={now} />
             <ResolutionPanel market={m} now={now} />
             <MarketFacts market={m} />
             <KeeperFallback market={m} position={position} now={now} open={keeperOpen} onToggle={setKeeperOpen} />

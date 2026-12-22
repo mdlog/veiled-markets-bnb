@@ -1,7 +1,8 @@
 // Sharing a position without publishing it. A wallet can let one other address decrypt the shares it holds in a
 // market (a snapshot: the shares as they are now), and can read the shares others have shared with it.
-import { Eye, Share2 } from 'lucide-react'
+import { ArrowRight, Eye, Share2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { ActionProgress } from '@/components/ActionButton'
 import { AppShell, PageHeading } from '@/components/AppShell'
 import { Address } from '@/components/ui/Address'
@@ -236,6 +237,23 @@ export default function Verify() {
         <ShareForm markets={markets} />
         <ReadForm markets={markets} />
       </div>
+      <Link
+        to="/governance"
+        data-testid="governance-link"
+        className="glass-card group mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl p-5 transition-colors hover:border-brand-400/40"
+      >
+        <span className="block min-w-0 max-w-2xl">
+          <span className="label-mono block text-brand-400">Governance</span>
+          <span className="mt-1 block text-heading text-ivory">Who can change what</span>
+          <span className="mt-1 block text-sm leading-relaxed text-text">
+            The markets, the price resolver and the evidence pots have one owner: a governor contract with a public queue. See its two keys, how long a change has to wait, and every call that is waiting now.
+          </span>
+        </span>
+        <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-400 group-hover:underline">
+          Open the page
+          <ArrowRight aria-hidden className="h-4 w-4" />
+        </span>
+      </Link>
     </AppShell>
   )
 }

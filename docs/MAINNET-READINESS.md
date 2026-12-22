@@ -29,7 +29,7 @@ design does not have (a zero-knowledge pool, a relayer, an AI judge).
 | ID | Requirement | Here | Evidence, or what is missing |
 |---|---|---|---|
 | GOV-1 | The owner is a multisig | Open | The owner of every owned contract is `VeiledGovernor`; its admin is one deployer key on testnet. `Deploy.s.sol` takes `ADMIN` and `GUARDIAN`, so a multisig is a deployment setting, not a code change |
-| GOV-2, GOV-5 | Settings that touch money or outcomes wait for a timelock | Met | `VeiledGovernor`: a feed change and the pots' seed wait 72 hours, the resolver allowlist, the governor's own roles and any move of ownership wait 7 days; the contract refuses shorter delays at deployment. `test_aChange_waitsItsDelay_thenAnyoneCanRunIt`, `test_theResolverAllowlist_waitsSevenDays`, `test_roles_changeOnlyThroughTheQueue_afterSevenDays`, `test_ownership_leavesOnlyThroughTheQueue_afterSevenDays`, `test_handover_theGovernorOwnsEverything_andTheDeployerCanDoNothing`. Only pausing entries and lifting that pause are immediate. There is no upgrade to time-lock: no proxy |
+| GOV-2, GOV-5 | Settings that touch money or outcomes wait for a timelock | Met | `VeiledGovernor`: the pots' seed waits 72 hours; the resolver allowlist, the feed allowlist, the governor's own roles and any move of ownership wait 7 days; the contract refuses shorter delays at deployment, a target without code, and a second copy of a call still in its window. `test_aChange_waitsItsDelay_thenAnyoneCanRunIt`, `test_theResolverAllowlist_waitsSevenDays`, `test_theFeedAllowlist_waitsSevenDays_likeTheResolverAllowlist`, `test_aCallExpires_andGivesItsPlaceBack`, `test_schedule_refusesATargetWithoutCode`, `test_roles_changeOnlyThroughTheQueue_afterSevenDays`, `test_ownership_leavesOnlyThroughTheQueue_afterSevenDays`, `test_handover_theGovernorOwnsEverything_andTheDeployerCanDoNothing`. Only pausing entries and lifting that pause are immediate. There is no upgrade to time-lock: no proxy |
 | GOV-3 | Verified builds | Open until deployment | `bytecode_hash = "none"` and pinned compiler settings make the build repeatable. `scripts/deploy-testnet.sh` deploys and then verifies every contract on Sourcify, and fails if one is not verified; it has not run on the test network yet |
 | GOV-4 | Roles are split and narrow; the keeper has no power an anonymous wallet lacks | Met | Admin (queues changes), guardian (pauses entries and cancels a queued call, nothing else: `test_theGuardian_pausesAtOnce_andCannotLiftIt`, `test_theGuardian_cancelsAScheduledCall_butNotAChangeOfRoles`), keeper (no role: every call it makes is open to anyone). No key that can change a setting needs to sit on a server |
 | GOV-6 | The admin cannot name a winner | Met | No such function exists. A market keeps the resolver it was created with, and a price question keeps its feed and strike: the two allowlists gate new markets only |
@@ -55,7 +55,7 @@ carries over is ZK-6, "the program checks every input itself":
 | PRV-1, PRV-2 | Fixed deposit amounts, deposit epochs | Does not apply | They protect an anonymity set. Here the wallet is public and the amounts are encrypted. What stays public when shielding: the wallet, the time and the amount wrapped or unwrapped |
 | PRV-3 | The size of the crowd is shown before each action | Met | The privacy meter in the order panel: what an observer can infer about an order of this size against the market's blur, from a simulation (`app/src/lib/privacy.ts`, tested) |
 | PRV-4 | No service can join a wallet to a position | Met | There is no API between the app and the chain. The app reads through a lens contract and sends from the user's wallet |
-| PRV-5 | The app says what stays public, next to the action | Part | The wallet menu and the "What the chain sees" panel say it. The shield dialog must say that the amount shielded is public |
+| PRV-5 | The app says what stays public, next to the action | Met | The shield and unshield dialogs, the ballot and forecast forms, the wallet menu and the "What the chain sees" panel each say what becomes public |
 | PRV-7 | Selective disclosure | Met | `grantView` shares a snapshot with one address; `test_aPositionIsReadableOnlyByItsOwner_untilTheyShareIt`; the Verify page reads a shared position |
 
 ## Resolution
@@ -66,9 +66,9 @@ carries over is ZK-6, "the program checks every input itself":
 | RES-4 | A dispute window on every market | Met for court markets | 24 hours after every count (`COURT_DISPUTE_WINDOW`; the contract refuses less than an hour). The dispute bond is twice what the voters bonded, at least twice a quorum's bonds and at most a ceiling of 1,000 USDC: `test_dispute_costsAtLeastAQuorum_andNeverMoreThanTheCeiling`. One dispute a question. Outcomes covered: confirmed, overturned, overturned with nobody right, no quorum in the second vote, a first count that decided nothing; each test ends by checking the court has paid out everything it took |
 | RES-5 to RES-7, RES-10, RES-11 | Repeatable AI readings, stored inputs | Does not apply | No AI resolves a market here |
 | RES-8 | The rules are readable without us | Met | The question and the rules are stored on chain, and an order names the hash of the rules its sender read: `test_order_isBoundToTheRulesTheTraderRead` |
-| RES-9 | Every market ends without a privileged key | Met, with two differences | `cancelUnresolved` after the deadline, `voidStaleBatch`, refunds of uncleared orders, all open to anyone and tested. After the deadline a market takes its resolver's answer if there is one (`test_afterResolveBy_anAnswerThatIsThere_isTaken_notIgnored`); a resolver that reverts or answers nonsense cannot lock it (`test_aResolverThatRevertsOrAnswersNonsense_cannotKeepAMarketFromEnding`); a creator cannot set times under which a market must end INVALID (`test_create_refusesTimesItsResolverCannotMeet`). The differences: an undecided market is INVALID and pays shares at the last price, where the Solana standard asks for the principal back (returning what each trader paid needs an encrypted cost ledger per position, which this version does not keep); and the last order before the end sets that price at the cost of its fee only (`test_known_F1_…`; [why the rule was kept](DESIGN.md#resolution)) |
+| RES-9 | Every market ends without a privileged key | Met, with two differences | `cancelUnresolved` after the deadline, `voidStaleBatch`, sealing and clearing the last batch, all open to anyone and tested. A market does not end while a batch is on its way, so that ending it cannot hand a losing order back (`test_theEnd_waitsForBatchesOnTheirWay_thenTheirOrdersHaveTraded`, `test_fixed_F2_market_…`), and two days after the deadline it ends whatever is pending (`test_theEnd_isNotHeldUpForGood_twoDaysAfterTheDeadlineWhatIsPendingIsRefunded`). After the deadline a market takes its resolver's answer if there is one (`test_afterResolveBy_anAnswerThatIsThere_isTaken_notIgnored`); a resolver that reverts or answers nonsense cannot lock it (`test_aResolverThatRevertsOrAnswersNonsense_cannotKeepAMarketFromEnding`); a creator cannot set times under which a market must end INVALID (`test_create_refusesTimesItsResolverCannotMeet`). The differences: an undecided market is INVALID and pays shares at the last price, where the Solana standard asks for the principal back (returning what each trader paid needs an encrypted cost ledger per position, which this version does not keep); and the last order before the end sets that price at the cost of its fee only (`test_known_F1_…`; [why the rule was kept](DESIGN.md#resolution)) |
 | — | A count that never comes back cannot lock bonds | Met | After a day anyone ends the vote as undecided and every bond and the reward go back: `test_aCountThatNeverComes_isVoidedAfterADay_andEverybodyIsRefunded`, `test_aSecondCountThatNeverComes_leavesTheFirstCount` |
-| — | A market's times follow its resolver | Met | Trading ends before the answer can be known and the market waits until a disputed count is final: `test_market_mustStopTradingByTheResolveTime_andWaitForTheFeed`, `test_market_mustStopTradingBeforeVotingOpens_andWaitForADispute`, `test_cancelOrder_isRefusedOnceTradingHasEnded_andTheOrderTrades` |
+| — | A market's times follow its resolver | Met, with two limits | Trading ends before the answer can be known and the market waits until a disputed count is final, with a day for each of the two counts: `test_market_mustStopTradingByTheResolveTime_andWaitForTheFeed`, `test_market_mustStopTradingBeforeVotingOpens_andWaitForADispute`, `test_cancelOrder_isRefusedOnceTradingHasEnded_andTheOrderTrades`, `test_fixed_F4_court_countsUpToADayLate_andALastSecondDispute_stillReachTheMarket`. The limits: a deadline cannot make anybody act. A price answer that is in the feed but was not submitted within two hours is lost, and a court whose counts nobody asks for, for more than two days in all, is overtaken by the deadline (`test_known_F4_…`, two tests). Both calls are open to anyone and the keeper makes them |
 | RES-12 | A public record per voter | Part | Votes are events; only the counts are opened, so a voter's record is which markets they voted in and whether they were paid |
 
 ## Oracles
@@ -76,9 +76,9 @@ carries over is ZK-6, "the program checks every input itself":
 | ID | Requirement | Here | Evidence, or what is missing |
 |---|---|---|---|
 | ORC-1 | One settlement price, proven by the program | Met, except at a change of aggregator | `ChainlinkResolver.settle` accepts only the round that was the latest at the resolve time (it reads the next round and checks it is later): `test_settle_takesTheLastRoundBeforeTheTime`. When a feed changes its aggregator around that time, two rounds can qualify or none can (`test_known_F8_chainlink_…`); not closed, see [the design](DESIGN.md#resolution). A strike of zero takes the feed's latest answer with no age check |
-| ORC-2 | A feed is offered only if it updates often enough, measured | Part | Measured on BSC testnet on 22 Dec 2026: gaps of 30 s to 60 min. Price rounds were made hourly for that reason. Mainnet feeds are not measured |
+| ORC-2 | A feed is offered only if it updates often enough, measured | Part | Measured on BSC testnet on 22 Dec 2026: gaps of 30 s to 60 min. Price rounds were made hourly for that reason. A price market waits two hours for its round (`ANSWER_GRACE`), which fits a feed that reports at least hourly; a slower feed must not be allowed without a longer grace, and the contract does not check a feed's pace. Mainnet feeds are not measured |
 | ORC-3 | A second source must agree | Open | One feed per question |
-| ORC-4 | A feed changes only under the timelock | Met | `setFeed` belongs to the governor and waits 72 hours: `test_aChange_waitsItsDelay_thenAnyoneCanRunIt`. It cannot touch a question already open |
+| ORC-4 | A feed changes only under the timelock | Met | `setFeed` belongs to the governor and waits 7 days, as long as a resolver, because an allowed feed decides every new price market that names it: `test_theFeedAllowlist_waitsSevenDays_likeTheResolverAllowlist`, `test_fixed_F8_governor_…`. It cannot touch a question already open |
 
 ## Evidence
 
@@ -89,20 +89,22 @@ item before it is public (EVD-5); forfeits that reach the party that runs the ju
 
 This build keeps the pot, the stake, the scoring rule and the subsidy cap, and removes the judge instead of
 multiplying it (`contracts/src/EvidencePots.sol`, [the design](DESIGN.md#evidence-pots)): an item is a sealed forecast
-with the hash of its reasons, the outcome scores it against the market's price when it was sent, and only sums are
-ever opened.
+with the hash of its reasons, the outcome scores it against the pot's prior (a probability fixed when the pot opens,
+the same for every item), and only sums are ever opened.
 
 | ID | Requirement | Here | Evidence, or what is missing |
 |---|---|---|---|
 | C6 | Payments are computed by the program; nobody can void, redirect or delay one | Met | The payment is a formula over two opened sums and the item's own ciphertext; no function changes it. `test_yes_paysEachItemByTheScoringRule`, `test_no_isTheMirrorImage`, `test_scores_needTheSignedSums` |
 | EVD-1, EVD-2, EVD-4, EVD-8 | Three judges, an appeal, a judging fee, a queue that keeps up | Does not apply | There is no judge, so no verdict to appeal and no queue |
-| EVD-3 | Good evidence pays more than it costs; anyone can fund | Met | A stake per pot between 1 and 500 USDC and a subsidy anyone can add to: `test_open_takesTheSubsidy_andAnyoneCanAddToIt`. Gains never exceed it: `test_gainsNeverExceedTheSubsidy` |
-| EVD-5 | Nobody at an operator can read an item before it is public | Met | The forecast is readable by its sender alone; the reasons are a hash until the cutoff: `test_commit_takesStakeAndFee_andOnlyTheSenderCanReadTheForecast`, `test_forecast_opensOnlyTheMean_ofAtLeastThreeNewItems` |
-| EVD-6 | Items are kept without us | Met | Reasons are published in a transaction and checked against their hash: `test_reasons_arePublishedAfterTheCutoff_andAnItemWithReasonsIsPaidOnlyThen`. Text on a chain cannot be removed; an interface can decline to show it |
+| EVD-3 | Good evidence pays more than it costs; anyone can fund | Met | A stake per pot between 1 and 500 USDC, a fee between 1% and 10% of it, and a subsidy anyone can add to: `test_open_takesTheSubsidy_andAnyoneCanAddToIt`, `test_open_refusesBadParams`. Gains never exceed it: `test_gainsNeverExceedTheSubsidy` |
+| — | The subsidy cannot be taken without knowing anything | Met | Every item of a pot is scored against the same prior, so no set of forecasts gains whatever the answer is: `testFuzz_noPairOfForecasts_comesOutAheadWhateverWins`. The first version scored against the market's price when the item was sent, which one order sets; our second review took the subsidy that way, and `test_fixed_F1_pots_…` runs the same trades against the fix |
+| EVD-5 | Nobody at an operator can read an item before it is public | Met, with a limit | The forecast is readable by its sender alone; the reasons are a hash until the cutoff; a pot with fewer than three items opens no sum at all: `test_commit_takesStakeAndFee_andOnlyTheSenderCanReadTheForecast`, `test_forecast_opensOnlyTheMean_ofAtLeastThreeNewItems`, `test_fixed_F5_pots_…`. The limit: whoever pays for every other item of an opening can subtract their own and read the one left, for a fee per item (`test_known_F7_pots_…`) |
+| EVD-6 | Items are kept without us | Met | Reasons are published in a transaction and checked against their hash: `test_reasons_arePublishedAfterTheCutoff_andAnItemWithReasonsWaitsForThem`. An item whose reasons can never be published is paid thirty days after scoring instead of being locked: `test_fixed_F6_pots_…`. Text on a chain cannot be removed; an interface can decline to show it |
 | EVD-7 | A forfeit never reaches a party that runs a judge | Met | Forfeits go to the seed, which can only be put into a pot: `test_funders_getBackWhatTheItemsDidNotGain_andForfeitsGoToTheSeed`, `test_seed_canOnlyGoIntoAPot_andOnlyTheOwnerDirectsIt` |
 | EVD-9 | Anyone can open a pot | Met | `open` is permissionless, and a market can have several |
-| EVD-10 | Records are public | Part | A sender can open their own forecast after the cutoff: `test_aSenderCanOpenTheirOwnForecast_afterTheCutoff`. There is no board yet |
-| — | The pot always covers what it owes | Met | `testFuzz_thePotCoversEveryClaim`: random forecasts, prices, outcomes and subsidies; every item and funder is paid and the seed is still covered |
+| EVD-10 | Records are public | Part | A sender can open their own forecast after the cutoff: `test_aSenderCanOpenTheirOwnForecast_afterTheCutoff`. The market page lists, per pot, the forecasts and reasons their senders made public. There is no record per sender across markets |
+| — | The pot always covers what it owes | Met | `testFuzz_thePotCoversEveryClaim`: random forecasts, priors, outcomes and subsidies; every item and funder is paid and the seed is still covered |
+| — | A pot always ends | Met | An INVALID market, a pot with fewer than three items, and a pot whose score sums never come back from the KMS (after a day, by anyone) all return every stake and the whole subsidy: `test_invalid_returnsEveryStake_andTheWholeSubsidy`, `test_fixed_F5_pots_…`, `test_fixed_F3_pots_…`, `test_C_pots_everyPotEnds_andTheContractKeepsOnlyTheSeedAndDust` |
 
 What the removal costs: a forecast is a number, so a fact has to be turned into a probability by its sender, and the
 public sees the crowd's number during the market and the written reasons only after the cutoff. Limits are listed in
@@ -126,7 +128,7 @@ Does not apply: a trader signs and sends every transaction. There is no relayer 
 
 | ID | Requirement | Here | Evidence, or what is missing |
 |---|---|---|---|
-| SEC-1 | External audits | Open | None. Tested, fuzzed and reviewed by us only: [the design](DESIGN.md#review) lists what our own review found, what was fixed and what stays open, and `contracts/test/Review.t.sol` holds its tests |
+| SEC-1 | External audits | Open | None. Tested, fuzzed and reviewed by us only, in two passes: [the design](DESIGN.md#review) lists what each found, what was fixed and what stays open, and `contracts/test/Review.t.sol` and `Review2.t.sol` hold their tests |
 | SEC-2 | The audited scope is a commit hash | Open | — |
 | SEC-3 | A bug bounty | Open | — |
 | SEC-4 | Fuzzing and invariant tests in CI | Met | A stateful solvency fuzz and the pricing fuzz tests run in CI on every push (`.github/workflows/ci.yml`) |
@@ -150,13 +152,13 @@ Does not apply: a trader signs and sends every transaction. There is no relayer 
 | ID | Requirement | Here | Evidence, or what is missing |
 |---|---|---|---|
 | CMP-1 to CMP-4 | Legal opinion, screening, terms | Open | Testnet only |
-| TRN-1 | Every key, its holder and its power on one page | Met | The table below |
+| TRN-1 | Every key, its holder and its power on one page | Met | The table below, and the app's Governance page, which reads the owners, the two keys, the delays and the queue from the chain |
 
 ### Keys and what they can do
 
 | Key | Held by | Can | Cannot |
 |---|---|---|---|
-| Governor admin | The deployer on testnet; a multisig on mainnet | Queue a call to a contract the governor owns: allow or remove a feed, put the pots' seed into a pot (72 hours); allow or remove a resolver, replace the admin or guardian, move ownership (7 days). Lift a pause | Run a call before its delay; name a winner; touch a running market, an open question, a pot's stakes or scores; pause an exit; move collateral; decrypt anything |
+| Governor admin | The deployer on testnet; a multisig on mainnet | Queue a call to a contract the governor owns: put the pots' seed into a pot (72 hours); allow or remove a resolver or a price feed, replace the admin or guardian, move ownership (7 days). Lift a pause | Run a call before its delay; name a winner; touch a running market, an open question, a pot's stakes or scores; pause an exit; move collateral; decrypt anything |
 | Governor guardian | The deployer on testnet; a separate key on mainnet | Pause new markets, orders and forecasts; cancel a queued call | Queue or run a call; lift a pause; cancel its own replacement; anything the admin cannot |
 | Keeper | A server | Nothing an anonymous wallet cannot | — |
 | `SealedCourt`, `VeiledLens` | No key | — | They have no owner and no setting that can change |
@@ -170,12 +172,14 @@ the same broadcast.
 
 ## What is being worked on, in order
 
-1. Evidence pots, disputes and the governor's queue in the web app; a public board of opened forecasts (EVD-10).
-2. Deployment to BSC testnet with verified sources (GOV-3) and an end-to-end run on record (REL-3).
+1. Deployment to BSC testnet with verified sources (GOV-3) and an end-to-end run on record (REL-3).
+2. A record per forecaster across markets (EVD-10).
 
 Done since the first version of this document (22 December 2026): evidence pots, the governor with its delays and
 pause-only guardian, the court's dispute round, our own review of the contracts with its fixes, a market's times tied
-to its resolver, fallback RPC endpoints for the keeper, a deploy script that verifies sources.
+to its resolver, fallback RPC endpoints for the keeper, a deploy script that verifies sources, and a second review
+pass (pots, governor, dispute round, time rules) with its fixes: a pot's prior, the end of a market waiting for its
+last batch, ways out for a pot, the feed list's delay. In the web app: disputes, evidence pots, the governance page.
 
 Not planned for this version, and said so: an external audit, a bug bounty, a multisig of outside signers, launch
 caps, a cost ledger for refunds at cost, legal work. Each needs people or money a hackathon build does not have, and

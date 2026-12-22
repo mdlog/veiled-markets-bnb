@@ -35,12 +35,12 @@ pool, not a market: nobody can read the odds and nobody can trade on news. The p
 - **Markets resolve without a trusted operator:** from a Chainlink price feed checked on chain, or by a **sealed
   court** where bonded voters cast encrypted ballots and only the two counts are opened. A court's count can be
   disputed for a day; a second vote, at twice the bond, then has the last word.
-- **No key acts at once.** The contracts' owner is a queue: a change waits 72 hours in public (7 days for who may
-  resolve markets), and a separate guardian key can only stop new orders. No key can stop anyone from leaving.
+- **No key acts at once.** The contracts' owner is a queue: a change waits in public, 7 days for who or what may
+  resolve markets and at least 72 hours for anything else, and a separate guardian key can only stop new orders. No key can stop anyone from leaving.
 - **Information is paid for, with no judge.** In an **evidence pot** an agent or a person stakes a sealed forecast (an
   encrypted probability) with the hash of their written reasons. Nobody can read a forecast, so nobody can copy one;
   only the crowd's mean is opened. At the result each forecast is paid by a scoring rule computed on ciphertext against
-  the market's price when it was sent, and the reasons are published on chain.
+  a prior that is fixed when the pot opens, and the reasons are published on chain.
 
 ## Who can decrypt what
 
@@ -116,6 +116,7 @@ order of zero instead of reverting, so a failed transaction never leaks a balanc
 | The decryption network, for a day | Anyone voids the sealed batch; every order in it is refunded in full. |
 | The noise fund runs dry | The batch is voided and refunded instead of clearing without cover. Anyone can top the fund up. |
 | A price leaves the 0.1% to 99.9% range | That batch is voided and refunded. |
+| The answer is in, but a batch has not cleared | The market waits. Anyone seals and clears the batch, so an order sent in time always trades and nobody can take a losing one back. |
 | The resolver never answers | After `resolveBy` anyone ends the market as INVALID; shares pay out at the last cleared price. |
 | The contract is paused | No new orders, markets or forecasts. Cancelling, filling, redeeming, claiming and withdrawing keep working. |
 | A court's voters got it wrong | For a day after the count anyone can dispute it with a bond; a second vote decides, and pays whoever was right in both votes. |
@@ -131,9 +132,9 @@ order of zero instead of reverting, so a failed transaction never leaks a balanc
 | `contracts/src/VeiledGovernor.sol` | The owner of the other contracts: a public queue with a delay, and a guardian that can only pause |
 | `contracts/src/EvidencePots.sol` | Sealed, staked forecasts on a market: a public crowd forecast, payment by a scoring rule on ciphertext |
 | `contracts/src/VeiledLens.sol` | Read-only helper: one call per screen |
-| `contracts/test/` | 140 tests: unit, fuzz, stateful solvency fuzzes, measured encrypted-compute cost, and the tests of our own review (`Review.t.sol`) |
+| `contracts/test/` | 167 tests: unit, fuzz, stateful solvency fuzzes, measured encrypted-compute cost, and the tests of our own two review passes (`Review.t.sol`, `Review2.t.sol`) |
 | `keeper/` | The service that seals, clears, fills and resolves (TypeScript, viem, Zama SDK) |
-| `app/` | The web app (React, Vite, viem, Zama SDK). Evidence pots are in the contracts and the keeper today; their screens are not built yet |
+| `app/` | The web app (React, Vite, viem, Zama SDK): trading, the sealed court with its disputes, evidence pots with the crowd forecast, a page that shows who can change what and the governor's queue, and a button for every keeper step |
 | `scripts/local.sh` | A complete local chain in one command |
 | `docs/DESIGN.md` | The mechanism, the measurements behind it, and the approaches that were rejected |
 | `docs/MAINNET-READINESS.md` | A production standard applied row by row: what is met, by which test, and what is open |
@@ -144,7 +145,7 @@ You need Foundry and Node 22.
 
 ```sh
 # 1. a local chain with the cleartext FHEVM stack, the contracts, mock USDC and mock price feeds
-anvil --chain-id 31337                      # in its own terminal
+anvil --chain-id 31337 --prune-history      # in its own terminal; without the flag it writes gigabytes of old states
 (cd contracts && npm ci)
 scripts/local.sh
 
@@ -192,7 +193,7 @@ policy. On a static host instead, `app/vercel.json` sends the same headers; buil
 ## Tests
 
 ```sh
-(cd contracts && forge test)                # 140 tests; the first build takes a few minutes (via-IR)
+(cd contracts && forge test)                # 167 tests; the first build takes a few minutes (via-IR)
 (cd keeper && npm run e2e)                  # local chain: a price market with an evidence pot, a disputed court market
 (cd app && npm test)                        # components, the privacy meter, the mock's batch engine
 ```

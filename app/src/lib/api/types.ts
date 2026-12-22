@@ -53,16 +53,78 @@ export type Resolver =
       questionId: Hex
       votingOpens: number
       votingCloses: number
+      /** What each voter of the first vote posts. */
       bond: bigint
       quorum: number
       reward: bigint
       voters: number
       /**
-       * Set once the count is opened. On chain a count is not the answer at once: it can be disputed for a while, and
-       * the market takes it over (`outcome` leaves 'open') only once it is final. Voters are paid from then on.
+       * The first count, once it is opened (or given up). On chain a count is not the answer at once: it can be
+       * disputed until `disputeUntil`, and the market takes an answer (`outcome` leaves 'open') only once the court
+       * has said its last word (`final`). Nobody is paid before that.
        */
-      tally?: { yes: number; no: number; invalid: number; refunded: boolean }
+      tally?: CourtTally
+      /** Voting is over and the counts were asked for at this time, but have not come back yet. */
+      countAskedAt?: number
+      /** What each voter who agrees with the last word is paid from the first vote's pot, once that is fixed. */
+      share?: bigint
+      /** How long a first count can be disputed, in seconds. */
+      disputeWindow: number
+      /** Until when the first count can be disputed. Set once it is counted. */
+      disputeUntil?: number
+      /** What a dispute costs while the count can be disputed, or what the disputer posted. */
+      disputeBond: bigint
+      disputer?: Address
+      /**
+       * Where the disputer's bond is: 'held' until the second vote is counted; then 'owed' to the disputer (the
+       * outcome changed, or neither vote decided anything), 'returned' once it was sent back, or 'forfeited' to the
+       * winners (the second vote confirmed the count).
+       */
+      disputeBondState?: 'held' | 'owed' | 'returned' | 'forfeited'
+      /** The second vote, once the count is disputed. Its count is the last word. */
+      second?: SecondVote
+      /**
+       * The court's last word: set once the dispute window has passed with no dispute, or the second vote is counted.
+       * The market's own `outcome` follows as soon as anyone tells it (the keeper, or the Resolve step).
+       */
+      final?: 'yes' | 'no' | 'invalid'
     }
+
+/** An opened count. `refunded`: bonds and rewards go back (too few voters, a tie, or counts that never came). */
+export interface CourtTally {
+  yes: number
+  no: number
+  invalid: number
+  refunded: boolean
+  /** Why it was refunded. For 'quorum' and 'stale' no count was opened: the three numbers are zero. */
+  refundReason?: 'quorum' | 'tie' | 'stale'
+}
+
+/** The second vote of a disputed count: a question of its own, at twice the bond per voter. */
+export interface SecondVote {
+  questionId: Hex
+  votingOpens: number
+  votingCloses: number
+  bond: bigint
+  reward: bigint
+  voters: number
+  tally?: CourtTally
+  countAskedAt?: number
+  share?: bigint
+}
+
+/** Which vote of a court question: the first, or the second that a dispute opened. */
+export type VoteRound = 'first' | 'second'
+
+/** The connected wallet's part in one vote. */
+export interface MyVote {
+  voted: boolean
+  claimed: boolean
+  /** The wallet's own ballot: 1 = YES, 2 = NO, anything else = INVALID. Only this wallet can decrypt it. */
+  choice: Sealed
+  /** What this wallet added to the vote's reward and has not taken back (it can, after a refund). */
+  rewardGiven: bigint
+}
 
 export interface Market {
   id: number
@@ -79,6 +141,8 @@ export interface Market {
   feeBps: number
   /** Size of the noise fund's random order per side and batch (USDC units). Orders well below it are hidden. */
   blur: bigint
+  /** The blur is 2^blurBits USDC units. */
+  blurBits: number
   liquidity: bigint
   /** YES price after the last cleared batch (or the opening price), 0..1. */
   price: number
@@ -92,7 +156,14 @@ export interface Market {
   /** Sum of the opened buy totals of all cleared batches (noise included). */
   volume: bigint
   clearedBatches: number
+  /** The pool's and the noise fund's value went back to the creator (anyone may send that, once, after the outcome). */
+  creatorPaid: boolean
+  /** New markets, orders and forecasts are paused on the whole contract. Leaving (cancel, fill, redeem, claim) is never paused. */
+  paused: boolean
 }
+
+/** The contract that holds a sealed value: it decides which permit a reveal uses. */
+export type SealedContract = 'markets' | 'token' | 'court' | 'pots'
 
 /** A value only the connected wallet can read. `value` is undefined until the user asks to reveal it. */
 export interface Sealed {
@@ -126,6 +197,10 @@ export interface Wallet {
    * order can be encrypted without the first-time wait, 'failed' if it could not load (an order will try again).
    */
   encryption?: 'warming' | 'ready' | 'failed'
+  /** Burner wallets only: the private key kept in this browser, to copy it somewhere else. */
+  exportKey?(): string | undefined
+  /** Burner wallets only: deletes the key from this browser and disconnects. It cannot be undone. */
+  forgetKey?(): void
 }
 
 /** Below this much gas token a wallet cannot be relied on to pay for a transaction, and a faucet will top it up. */
@@ -140,6 +215,8 @@ export interface Balances {
   cusdc: Sealed
   /** Whether the markets contract may move the wallet's cUSDC (needed once before the first order). */
   operatorApproved: boolean
+  /** A payout the token did not move when it was due (usually zero). `claimOwed` collects it. */
+  owed: Sealed
 }
 
 /** The connected wallet's stake in one market. */
@@ -215,6 +292,173 @@ export interface Feed {
   updatedAt: number
 }
 
+// ---- evidence pots ----------------------------------------------------------------------------------------------------
+
+/**
+ * An evidence pot of one market. People send it sealed forecasts (the probability of YES) with a stake; only the mean
+ * of all forecasts is ever opened; when the market resolves every item is paid by a scoring rule.
+ */
+export interface Pot {
+  id: number
+  marketId: number
+  opener: Address
+  /** What one item puts at risk (plain USDC). */
+  stake: bigint
+  /** Paid with each item and not returned: it joins the subsidy. */
+  fee: bigint
+  /** The last moment to send an item. */
+  cutoff: number
+  /** The least time between two openings of the crowd forecast. */
+  epochSeconds: number
+  /** The probability of YES every forecast in the pot is scored against, 0..1. Fixed when the pot opened. */
+  prior: number
+  /** Funders' money, fees and seed: the most the items can gain, all together. */
+  subsidy: bigint
+  items: number
+  /**
+   * The crowd forecast: the mean of `items` sealed forecasts, 0..1. Undefined until three have joined and their sum
+   * was opened. `asOf` is when that sum was taken (unknown while a newer one is being opened).
+   */
+  crowd?: { mean: number; items: number; asOf?: number }
+  /** A newer sum is being opened right now. */
+  opening: boolean
+  /** Forecasts that no opened sum holds yet. Three are needed for the next opening. */
+  unopened: number
+  /** The earliest moment of the next opening: an epoch after the last one. */
+  nextOpeningAt: number
+  /** 'open' until the pot has taken its market's outcome. */
+  outcome: Outcome
+  /** The two sums that decide the payments are being opened. */
+  scoring: boolean
+  /** When those sums were asked for. A day later, if they have not come back, anyone can return the pot. */
+  scoresAskedAt?: number
+  /** The payments are fixed: items can be claimed and funders refunded. */
+  scored: boolean
+  scoredAt?: number
+  /** Once scored: what all items gained together, paid from the subsidy. */
+  gains?: bigint
+  /**
+   * Set when the pot was settled without scores, so that every stake and the whole subsidy go back: its market ended
+   * INVALID, fewer than three forecasts joined, or the sums that fix the payments never came back.
+   */
+  returned?: 'invalid' | 'few' | 'stale'
+  /** What the connected wallet put into the subsidy and has not had refunded (0 without a wallet). */
+  fundedByMe: bigint
+}
+
+/** One sealed forecast in a pot. Who sent it and when is public; the forecast is not. */
+export interface PotItem {
+  potId: number
+  index: number
+  sender: Address
+  sentAt: number
+  /** The hash of the sender's written reasons; undefined for a forecast without reasons. */
+  reasonsHash?: Hex
+  reasonsPublished: boolean
+  /** The sender opened this forecast to everyone (their own choice, after the cutoff). */
+  forecastOpened: boolean
+  claimed: boolean
+  /** The forecast in basis points (0..10,000). Only its sender can decrypt it, unless they opened it. */
+  forecast: Sealed
+  /** What the claim paid. Only its sender can decrypt it. */
+  paid: Sealed
+  /** The reasons text, if this browser sent the item and still holds it (it is kept in this browser's storage). */
+  reasonsHere?: string
+}
+
+/** What a pot shows in public about its items after the cutoff: published reasons and forecasts their senders opened. */
+export interface BoardEntry {
+  potId: number
+  index: number
+  sender: Address
+  sentAt: number
+  /** The published reasons text, as it was committed to (see lib/reasons.ts for its shape). */
+  reasons?: string
+  /** An opened forecast, 0..1. Undefined when the sender did not open it, or it could not be read here. */
+  forecast?: number
+  forecastOpened: boolean
+}
+
+export interface NewPotInput {
+  marketId: number
+  stake: bigint
+  fee: bigint
+  cutoff: number
+  epochSeconds: number
+  /** The probability of YES forecasts are scored against, 0.01..0.99. The form proposes the market's price. */
+  prior: number
+  /** At least one stake. */
+  subsidy: bigint
+}
+
+export interface ForecastInput {
+  potId: number
+  /** The probability of YES, 0..100 (two decimals are kept). */
+  percent: number
+  /** The full reasons text to commit to (lib/reasons.ts builds it). Its hash goes on chain; the text stays here. */
+  reasons?: string
+}
+
+/** The contract's limits for a pot (EvidencePots.sol). */
+export const POT_LIMITS = {
+  minStake: 1_000_000n,
+  maxStake: 500_000_000n,
+  /** The fee is at least a hundredth and at most a tenth of the stake. */
+  minFeeDivisor: 100n,
+  maxFeeDivisor: 10n,
+  /** The prior, in basis points. */
+  minPriorBps: 100,
+  maxPriorBps: 9900,
+  minEpochSeconds: 60,
+  maxEpochSeconds: 7 * 86_400,
+  /** New forecasts a sum must hold before it is opened. */
+  minCrowd: 3,
+  maxReasonsBytes: 8000,
+  /** An item whose reasons were never published can be claimed this long after its pot was scored. */
+  reasonsGraceSeconds: 30 * 86_400,
+  /** Scoring sums that have not come back after this long let anyone return the pot. */
+  staleAfterSeconds: 86_400,
+} as const
+
+// ---- governance -------------------------------------------------------------------------------------------------------
+
+/** A call the governor's admin scheduled. Anyone can run it once its delay has passed, until it expires. */
+export interface ScheduledCall {
+  id: Hex
+  target: Address
+  /** 'Markets', 'Price resolver', 'Evidence pots', 'Governor'; undefined for a contract the app does not know. */
+  targetName?: string
+  data: Hex
+  salt: Hex
+  /** The call decoded, where the app has the target's interface. */
+  decoded?: { name: string; args: { name: string; value: string }[] }
+  scheduledAt?: number
+  readyAt: number
+  expiresAt: number
+  /** 'waiting' for its delay, 'ready' to run, 'expired' unrun, or closed: 'executed' or 'cancelled'. */
+  status: 'waiting' | 'ready' | 'expired' | 'executed' | 'cancelled'
+}
+
+/** Who can change what: the governor, the contracts it owns, its two keys and its queue. */
+export interface Governance {
+  governor: Address
+  admin: Address
+  guardian: Address
+  /** How long a call waits by default (the pots' seed), and one that changes resolvers, price feeds, roles or ownership. */
+  delaySeconds: number
+  registryDelaySeconds: number
+  /** How long a call stays runnable after its delay. */
+  graceSeconds: number
+  /** New markets, orders and forecasts are paused. */
+  paused: boolean
+  /** The contracts that have an owner, and whether that owner is the governor. */
+  owned: { name: string; address: Address; owner: Address; governed: boolean }[]
+  /** Scheduled calls, newest first. */
+  queue: ScheduledCall[]
+  /** Set when the queue could not be read (it is rebuilt from the governor's events): the rest is still right. */
+  queueError?: string
+}
+
 export interface Api {
   // ---- reads (hooks) ----
   useWallet(): Wallet
@@ -227,12 +471,24 @@ export interface Api {
   usePositions(ids: number[]): Read<Position[]>
   /** Price feeds a Chainlink market can use. */
   useFeeds(): Read<Feed[]>
-  /** The connected wallet's own vote on a court question, if it voted. */
-  useMyVote(market: Market): Read<{ voted: boolean; claimed: boolean; choice: Sealed }>
+  /** The connected wallet's own vote on a court question, and on its second vote if the count was disputed. */
+  useMyVote(market: Market): Read<MyVote & { second?: MyVote }>
+  /** The same for several markets at once, by market id (court markets only). For the portfolio. */
+  useMyVotes(markets: Market[]): Read<Record<number, MyVote & { second?: MyVote }>>
+  /** A market's evidence pots, oldest first. */
+  usePots(marketId: number): Read<Pot[]>
+  /** Every item of a pot, oldest first. */
+  usePotItems(potId: number): Read<PotItem[]>
+  /** What a pot's items show in public: published reasons and opened forecasts. */
+  usePotBoard(potId: number): Read<BoardEntry[]>
+  /** The connected wallet's own items in every pot, newest first. */
+  useMyForecasts(): Read<{ pot: Pot; item: PotItem }[]>
+  /** The governor: what it owns, who holds its keys, what waits in its queue. */
+  useGovernance(): Read<Governance>
 
   // ---- sealed values ----
   /** Decrypts handles the wallet is allowed to read. The first call asks for one signature (a permit). */
-  reveal(handles: Handle[], contract: 'markets' | 'token' | 'court'): Promise<Record<Handle, bigint>>
+  reveal(handles: Handle[], contract: SealedContract): Promise<Record<Handle, bigint>>
   /** Values revealed earlier in this session, so components can show them without asking again. */
   useRevealed(handle: Handle): bigint | undefined
 
@@ -253,18 +509,66 @@ export interface Api {
   grantView(marketId: number, viewer: Address, onStep?: OnStep): Promise<void>
   /** Read another wallet's shares that were shared with the connected wallet. */
   readShared(marketId: number, owner: Address): Promise<{ yes: bigint; no: bigint }>
-  /** Court: 'yes' | 'no' | 'invalid', encrypted, with the bond. */
-  vote(market: Market, choice: 'yes' | 'no' | 'invalid', onStep?: OnStep): Promise<void>
-  claimVote(market: Market, onStep?: OnStep): Promise<void>
+  /** Court: 'yes' | 'no' | 'invalid', encrypted, with the bond. `round`: the first vote (default) or the second. */
+  vote(market: Market, choice: 'yes' | 'no' | 'invalid', onStep?: OnStep, round?: VoteRound): Promise<void>
+  /** Pays the wallet for one vote, once the court has said its last word: the share, an encrypted zero, or the bond after a refund. */
+  claimVote(market: Market, onStep?: OnStep, round?: VoteRound): Promise<void>
+  /** Disputes a first count within its window: posts the dispute bond and opens the second vote. */
+  disputeCount(market: Market, onStep?: OnStep): Promise<void>
+  /** Sends a dispute bond that is owed back to the disputer. Anyone may send it. */
+  reclaimDispute(market: Market, onStep?: OnStep): Promise<void>
+  /** Adds plain USDC to the pot the winning voters split, while voting has not closed. */
+  addCourtReward(market: Market, amount: bigint, onStep?: OnStep, round?: VoteRound): Promise<void>
+  /** Takes back what this wallet added to a reward, after the vote was refunded. */
+  reclaimCourtReward(market: Market, onStep?: OnStep, round?: VoteRound): Promise<void>
+
+  // ---- evidence pots ----
+  openPot(input: NewPotInput, onStep?: OnStep): Promise<{ id: number }>
+  /** Adds plain USDC to a pot's subsidy, before its cutoff. */
+  fundPot(potId: number, amount: bigint, onStep?: OnStep): Promise<void>
+  /** Sends a sealed forecast with the pot's stake and fee. The reasons text is kept in this browser; its hash goes on chain. */
+  sendForecast(input: ForecastInput, onStep?: OnStep): Promise<{ index: number }>
+  /** Publishes an item's reasons after the cutoff. The chain checks the text against the hash. */
+  publishReasons(potId: number, index: number, text: string, onStep?: OnStep): Promise<void>
+  /** Opens the wallet's own forecast to everyone, after the cutoff. It cannot be closed again. */
+  openMyForecast(potId: number, index: number, onStep?: OnStep): Promise<void>
+  /** Pays an item once the pot is scored (and its reasons, if it has any, are published). */
+  claimForecast(potId: number, index: number, onStep?: OnStep): Promise<void>
+  /** Returns the wallet's share of the subsidy the items did not gain, once the pot is scored. */
+  refundPot(potId: number, onStep?: OnStep): Promise<void>
+
+  // ---- the wallet's own leftovers ----
+  /** Collects a payout the token did not move when it was due. */
+  claimOwed(onStep?: OnStep): Promise<void>
 
   // ---- steps anyone may run (the keeper normally does; the app offers them as a fallback) ----
   sealBatch(marketId: number, onStep?: OnStep): Promise<void>
   clearBatch(marketId: number, onStep?: OnStep): Promise<void>
   settleOrders(marketId: number, onStep?: OnStep): Promise<void>
+  /**
+   * Moves a market whose time has come as far as it can go: submits the price round, or opens the court's count (and
+   * a second vote's), then has the market take the answer. Throws, saying what it waits for, while there is no last word.
+   */
   resolve(marketId: number, onStep?: OnStep): Promise<void>
+  /** Refunds a sealed batch whose totals have not come back within a day. */
+  voidStaleBatch(marketId: number, onStep?: OnStep): Promise<void>
+  /** Ends a vote as undecided when its counts have not come back within a day: bonds and reward go back. */
+  voidStaleTally(market: Market, onStep?: OnStep, round?: VoteRound): Promise<void>
+  /** Returns the pool's and the noise fund's value to the market's creator, once, after the outcome. */
+  payCreator(marketId: number, onStep?: OnStep): Promise<void>
+  /** Adds plain USDC to a market's noise fund. It goes to the creator when the market is over. */
+  topUpFund(marketId: number, amount: bigint, onStep?: OnStep): Promise<void>
+  /** Opens a pot's crowd forecast: asks for the sum of all forecasts, then posts it. Needs three new forecasts. */
+  openCrowdForecast(potId: number, onStep?: OnStep): Promise<void>
+  /** Takes the market's outcome for a pot and fixes the payment rule from the two opened sums. */
+  scorePot(potId: number, onStep?: OnStep): Promise<void>
+  /** Returns every stake and the subsidy of a pot whose scoring sums have not come back within a day. */
+  voidStaleScores(potId: number, onStep?: OnStep): Promise<void>
+  /** Runs a scheduled call of the governor whose delay has passed. */
+  runScheduled(call: ScheduledCall, onStep?: OnStep): Promise<void>
 
   // ---- static facts ----
-  readonly addresses: { markets: Address; token: Address; usdc: Address; chainlinkResolver: Address; court: Address }
+  readonly addresses: { markets: Address; token: Address; usdc: Address; chainlinkResolver: Address; court: Address; pots: Address; governor: Address }
   /** The block explorer, e.g. https://testnet.bscscan.com. Empty where there is none (a local node): show no links. */
   readonly explorer: string
   readonly chainName: string

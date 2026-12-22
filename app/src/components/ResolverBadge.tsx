@@ -14,7 +14,7 @@ export function ResolverBadge({ market, className }: { market: Market; className
       </span>
     </Tooltip>
   ) : (
-    <Tooltip content="Decided by bonded voters after trading ends. Each ballot is encrypted. Only the count is opened.">
+    <Tooltip content="Decided by bonded voters after trading ends. Each ballot is encrypted, and only the Yes and No counts are opened. A count can be disputed before it is final.">
       <span className={cn('category-badge inline-flex cursor-help items-center gap-1.5 text-lamp', className)}>
         <Scale aria-hidden className="h-3 w-3" />
         Sealed court

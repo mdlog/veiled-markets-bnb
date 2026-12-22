@@ -158,6 +158,21 @@ export function disconnect() {
   set({ address: undefined, chainId: undefined, kind: undefined, name: undefined })
 }
 
+/** The burner wallet's private key, as this browser keeps it. Undefined when there is none. */
+export function burnerKey(): string | undefined {
+  try {
+    return localStorage.getItem(BURNER_KEY) ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Deletes the burner key from this browser and disconnects. Whatever the wallet holds is lost with it. */
+export function forgetBurner() {
+  localStorage.removeItem(BURNER_KEY)
+  disconnect()
+}
+
 export async function switchChain() {
   if (state.kind !== 'browser' || !provider) return
   const hex = numberToHex(chainId)

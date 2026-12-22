@@ -193,12 +193,12 @@ export default function CreateMarket() {
                   <Scale className="h-4 w-4 text-lamp" />
                   Sealed court
                 </span>
-                <span className="mt-1.5 block text-xs leading-relaxed text-text">For everything else. Bonded voters decide after trading ends. Ballots are encrypted. Only the count is opened.</span>
+                <span className="mt-1.5 block text-xs leading-relaxed text-text">For everything else. Bonded voters decide after trading ends. Ballots are encrypted, and only the Yes and No counts are opened. A count is provisional for a day: anyone can dispute it.</span>
               </button>
             </div>
 
             <div className="grid gap-5 sm:grid-cols-2">
-              <Field label="Trading ends" htmlFor="ends" error={show('tradingEnds')} hint="No orders after this time. Times here are in your own time zone. The market page shows them in UTC.">
+              <Field label="Trading ends" htmlFor="ends" error={show('tradingEnds')} hint="No orders after this time, and no order can be cancelled after it. Trading has to end before the answer can be known: when the price is read, or when voting opens. Times here are in your own time zone. The market page shows them in UTC.">
                 {time(tradingEnds, (v) => {
                   setTradingEnds(v)
                   if (resolveTime < v) setResolveTime(v)
@@ -210,7 +210,7 @@ export default function CreateMarket() {
                   {time(resolveTime, setResolveTime, 'read', !!show('resolveTime'))}
                 </Field>
               ) : (
-                <Field label="Voting closes" htmlFor="vclose" error={show('votingCloses') ?? show('votingOpens')} hint="Voting opens when trading ends. After the count anyone has a day to dispute it; a second vote then has the last word.">
+                <Field label="Voting closes" htmlFor="vclose" error={show('votingCloses') ?? show('votingOpens')} hint="Voting opens when trading ends. The count is provisional: anyone has a day to dispute it, and a second vote then has the last word. Nobody is paid before that.">
                   {time(votingCloses, setVotingCloses, 'vclose', !!show('votingCloses'))}
                 </Field>
               )}
@@ -239,7 +239,7 @@ export default function CreateMarket() {
                 </>
               )}
 
-              <Field label="Resolve by" htmlFor="by" error={show('resolveBy')} hint={kind === 'court' ? 'The last moment for an answer. It has to leave room for a dispute and a second vote, so the form keeps it at least that late. After it, a market with no answer ends INVALID and both sides are paid at the last price.' : 'The last moment for an answer, at least two hours after the price is read. After it, a market with no answer ends INVALID and both sides are paid at the last price.'}>
+              <Field label="Resolve by" htmlFor="by" error={show('resolveBy')} hint={kind === 'court' ? 'The last moment for an answer. It has to leave room for a dispute, a second vote, and a day for each of the two counts to come back, so the form keeps it at least that late. After it, a market with no answer ends INVALID: Yes shares are paid the last cleared price and No shares the rest.' : 'The last moment for an answer, at least two hours after the price is read. After it, a market with no answer ends INVALID: Yes shares are paid the last cleared price and No shares the rest.'}>
                 {time(resolveBy, setResolveBy, 'by', !!show('resolveBy'))}
               </Field>
             </div>

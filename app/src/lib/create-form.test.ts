@@ -23,10 +23,13 @@ describe('validateMarket mirrors the contract’s limits', () => {
   it('accepts a sound draft of either resolver kind', () => {
     expect(validateMarket(draft(), NOW)).toEqual({})
     const court = { kind: 'court', votingOpens: NOW + 86_400, votingCloses: NOW + 2 * 86_400 } as const
-    // voting closes on day 2; a day to dispute, a second vote of a day, two hours for the counts
-    expect(courtAnswersBy(court.votingOpens, court.votingCloses)).toBe(NOW + 4 * 86_400 + 7200)
-    expect(validateMarket(draft({ resolveBy: NOW + 4 * 86_400 + 7200, resolver: court }), NOW)).toEqual({})
-    expect(validateMarket(draft({ resolveBy: NOW + 4 * 86_400 + 7199, resolver: court }), NOW).resolveBy).toBeDefined()
+    // voting closes on day 2; a day for the count, a day to dispute, a second vote of a day, a day for its count
+    expect(courtAnswersBy(court.votingOpens, court.votingCloses)).toBe(NOW + 6 * 86_400)
+    expect(validateMarket(draft({ resolveBy: NOW + 6 * 86_400, resolver: court }), NOW)).toEqual({})
+    const tooSoon = validateMarket(draft({ resolveBy: NOW + 6 * 86_400 - 1, resolver: court }), NOW).resolveBy
+    expect(tooSoon).toContain('a day for each of the two counts')
+    // a longer first vote makes the second one as long: three days of voting, then 1 + 1 + 3 + 1 days
+    expect(courtAnswersBy(NOW, NOW + 3 * 86_400)).toBe(NOW + 9 * 86_400)
     expect(validateMarket(draft({ resolver: { kind: 'chainlink', feedAddress: '0x2514895c72f50D8bd4B4F9b1110F0D6bD2c97526', strike: 'now', resolveTime: NOW + 86_400 } }), NOW)).toEqual({})
   })
 

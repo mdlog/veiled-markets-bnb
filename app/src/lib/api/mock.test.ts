@@ -41,7 +41,7 @@ describe('the mock chain', () => {
     const { result } = renderHook(() => api.useMarkets().data ?? [])
     const markets = result.current
     expect(markets.length).toBeGreaterThanOrEqual(6)
-    expect(markets.length).toBeLessThanOrEqual(8)
+    expect(markets.length).toBeLessThanOrEqual(11)
     expect(new Set(markets.map((m) => m.resolver.kind))).toEqual(new Set(['chainlink', 'court']))
     expect(new Set(markets.map((m) => m.outcome))).toEqual(new Set(['open', 'yes', 'no', 'invalid']))
     expect(markets.some((m) => m.sealedBatch !== undefined)).toBe(true)

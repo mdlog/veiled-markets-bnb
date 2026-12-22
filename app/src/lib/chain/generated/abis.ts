@@ -1660,6 +1660,11 @@ export const veiledMarketsAbi = [
   },
   {
     "type": "error",
+    "name": "BatchPending",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "InvalidKMSSignatures",
     "inputs": []
   },
@@ -4107,19 +4112,6 @@ export const sealedCourtAbi = [
   },
   {
     "type": "function",
-    "name": "COUNT_GRACE",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "uint64",
-        "internalType": "uint64"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
     "name": "DISPUTE_MULTIPLE",
     "inputs": [],
     "outputs": [
@@ -5156,6 +5148,19 @@ export const evidencePotsAbi = [
   },
   {
     "type": "function",
+    "name": "MAX_PRIOR",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "MAX_REASONS",
     "inputs": [],
     "outputs": [
@@ -5208,7 +5213,46 @@ export const evidencePotsAbi = [
   },
   {
     "type": "function",
+    "name": "MIN_FEE_DIVISOR",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "MIN_PRIOR",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "MIN_STAKE",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "REASONS_GRACE",
     "inputs": [],
     "outputs": [
       {
@@ -5228,6 +5272,19 @@ export const evidencePotsAbi = [
         "name": "",
         "type": "uint32",
         "internalType": "uint32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "STALE_AFTER",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "stateMutability": "view"
@@ -5376,11 +5433,6 @@ export const evidencePotsAbi = [
             "name": "sender",
             "type": "address",
             "internalType": "address"
-          },
-          {
-            "name": "baseline",
-            "type": "uint16",
-            "internalType": "uint16"
           },
           {
             "name": "committedAt",
@@ -5552,6 +5604,21 @@ export const evidencePotsAbi = [
             "name": "gains",
             "type": "uint64",
             "internalType": "uint64"
+          },
+          {
+            "name": "prior",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "scoresSealedAt",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "scoredAt",
+            "type": "uint64",
+            "internalType": "uint64"
           }
         ]
       }
@@ -5599,6 +5666,11 @@ export const evidencePotsAbi = [
         "name": "epoch",
         "type": "uint32",
         "internalType": "uint32"
+      },
+      {
+        "name": "prior",
+        "type": "uint16",
+        "internalType": "uint16"
       },
       {
         "name": "subsidy",
@@ -5911,6 +5983,19 @@ export const evidencePotsAbi = [
     "stateMutability": "view"
   },
   {
+    "type": "function",
+    "name": "voidStaleScores",
+    "inputs": [
+      {
+        "name": "potId",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
     "type": "event",
     "name": "Claimed",
     "inputs": [
@@ -5950,12 +6035,6 @@ export const evidencePotsAbi = [
         "type": "address",
         "indexed": true,
         "internalType": "address"
-      },
-      {
-        "name": "baseline",
-        "type": "uint16",
-        "indexed": false,
-        "internalType": "uint16"
       },
       {
         "name": "reasonsHash",
@@ -6149,6 +6228,12 @@ export const evidencePotsAbi = [
         "type": "uint32",
         "indexed": false,
         "internalType": "uint32"
+      },
+      {
+        "name": "prior",
+        "type": "uint16",
+        "indexed": false,
+        "internalType": "uint16"
       }
     ],
     "anonymous": false

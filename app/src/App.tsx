@@ -10,6 +10,7 @@ const MarketDetail = lazy(() => import('@/pages/MarketDetail'))
 const Portfolio = lazy(() => import('@/pages/Portfolio'))
 const CreateMarket = lazy(() => import('@/pages/CreateMarket'))
 const Verify = lazy(() => import('@/pages/Verify'))
+const Governance = lazy(() => import('@/pages/Governance'))
 const Docs = lazy(() => import('@/pages/Docs'))
 const NotFound = lazy(() => import('@/pages/NotFound'))
 
@@ -60,6 +61,7 @@ export default function App() {
           <Route path="/portfolio" element={<Portfolio />} />
           <Route path="/create" element={<CreateMarket />} />
           <Route path="/verify" element={<Verify />} />
+          <Route path="/governance" element={<Governance />} />
           <Route path="/docs" element={<Docs />} />
           <Route path="*" element={<NotFound />} />
         </Routes>

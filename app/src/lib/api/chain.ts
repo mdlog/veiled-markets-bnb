@@ -7,13 +7,15 @@
 // needs no Provider of its own.
 import { useMemo, useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { chainConfig, network, notDeployed, publicClient } from '@/lib/chain/config'
+import { chainConfig, isLocal, network, notDeployed, publicClient } from '@/lib/chain/config'
 import { createCore, type ChainConfig } from '@/lib/chain/core'
 import { toActionError } from '@/lib/chain/errors'
 import {
+  burnerKey,
   connectBrowser,
   connectBurner,
   disconnect,
+  forgetBurner,
   gasFaucetAvailable,
   requestGas,
   requireSession,
@@ -21,8 +23,10 @@ import {
   walletStore,
 } from '@/lib/chain/wallet'
 import { queryClient } from '@/lib/query'
+import { setClockOffset } from '@/lib/time'
 import { ActionError, NO_HANDLE } from './types'
-import type { Address, Api, Balances, Batch, Feed, Handle, Market, Position, Read, Sealed, Wallet } from './types'
+import type { Governance } from './types'
+import type { Address, Api, Balances, Batch, BoardEntry, Feed, Handle, Market, MyVote, Position, Pot, PotItem, Read, Sealed, Wallet } from './types'
 
 /** Every query of this module starts with this key, so a refresh after an action touches these and nothing else. */
 const KEY = 'chain'
@@ -65,6 +69,8 @@ function useWallet(): Wallet {
       connectBurner: () => void connectBurner().catch(quiet),
       requestGas: gasFaucetAvailable ? () => requestGas().then(refresh, (e) => Promise.reject(toActionError(e, 'Asking the faucet'))) : undefined,
       encryption: w.encryption,
+      exportKey: w.kind === 'burner' ? burnerKey : undefined,
+      forgetKey: w.kind === 'burner' ? forgetBurner : undefined,
     }),
     [w],
   )
@@ -109,6 +115,18 @@ function liveApi(cfg: ChainConfig): Api {
     }
   }
 
+  // A developer's node keeps its own time, and a test may have moved it days ahead. Deadlines are judged by that
+  // clock, so on a local node the screens follow it. On a public network the wall clock is close enough.
+  if (isLocal) {
+    const follow = () =>
+      void core.readClock().then(
+        (t) => setClockOffset(Math.abs(t - Date.now() / 1000) < 5 ? 0 : t - Date.now() / 1000),
+        () => {},
+      )
+    follow()
+    setInterval(follow, 3_000)
+  }
+
   return {
     useWallet,
     useBalances() {
@@ -143,7 +161,35 @@ function liveApi(cfg: ChainConfig): Api {
     useMyVote(market) {
       const { address } = useWalletState()
       const enabled = !!address && market.resolver.kind === 'court'
-      return useRead(['vote', market.id, address], () => core.readVote(market, address!), 6_000, enabled)
+      const second = market.resolver.kind === 'court' ? market.resolver.second?.questionId : undefined
+      return useRead(['vote', market.id, address, second], () => core.readVote(market, address!), 6_000, enabled)
+    },
+    useMyVotes(markets) {
+      const { address } = useWalletState()
+      const courts = markets.filter((m) => m.resolver.kind === 'court')
+      const key = courts.map((m) => `${m.id}:${m.resolver.kind === 'court' && m.resolver.second ? 2 : 1}`).join(',')
+      return useRead(['votes', address, key], () => core.readVotes(courts, address!), 8_000, !!address && courts.length > 0)
+    },
+    usePots(marketId) {
+      const { address } = useWalletState()
+      return useRead(['pots', marketId, address], () => core.readPots(marketId, address), 5_000, Number.isInteger(marketId) && marketId > 0)
+    },
+    usePotItems: (potId) => useRead(['pot-items', potId], () => core.readPotItems(potId), 6_000, potId > 0),
+    usePotBoard(potId) {
+      // an opened forecast is read with the encryption SDK, which exists once a wallet is connected
+      const { address } = useWalletState()
+      const session = () => {
+        try {
+          return requireSession()
+        } catch {
+          return undefined
+        }
+      }
+      return useRead(['pot-board', potId, address], () => core.readPotBoard(potId, address ? session() : undefined), 10_000, potId > 0)
+    },
+    useMyForecasts() {
+      const { address } = useWalletState()
+      return useRead(['my-forecasts', address], () => core.readMyForecasts(address!), 10_000, !!address)
     },
 
     async reveal(handles, contract) {
@@ -166,12 +212,33 @@ function liveApi(cfg: ChainConfig): Api {
     createMarket: (input, onStep) => act((s) => core.createMarket(s, input, onStep)),
     grantView: (id, viewer, onStep) => act((s) => core.grantView(s, id, viewer, onStep)),
     readShared: (id, owner) => core.readShared(requireSession(), id, owner),
-    vote: (market, choice, onStep) => act((s) => core.vote(s, market, choice, onStep)),
-    claimVote: (market, onStep) => act((s) => core.claimVote(s, market, onStep)),
+    vote: (market, choice, onStep, round) => act((s) => core.vote(s, market, choice, onStep, round)),
+    claimVote: (market, onStep, round) => act((s) => core.claimVote(s, market, onStep, round)),
+    disputeCount: (market, onStep) => act((s) => core.disputeCount(s, market, onStep)),
+    reclaimDispute: (market, onStep) => act((s) => core.reclaimDispute(s, market, onStep)),
+    addCourtReward: (market, amount, onStep, round) => act((s) => core.addCourtReward(s, market, amount, onStep, round)),
+    reclaimCourtReward: (market, onStep, round) => act((s) => core.reclaimCourtReward(s, market, onStep, round)),
+    openPot: (input, onStep) => act((s) => core.openPot(s, input, onStep)),
+    fundPot: (potId, amount, onStep) => act((s) => core.fundPot(s, potId, amount, onStep)),
+    sendForecast: (input, onStep) => act((s) => core.sendForecast(s, input, onStep)),
+    publishReasons: (potId, index, text, onStep) => act((s) => core.publishReasons(s, potId, index, text, onStep)),
+    openMyForecast: (potId, index, onStep) => act((s) => core.openMyForecast(s, potId, index, onStep)),
+    claimForecast: (potId, index, onStep) => act((s) => core.claimForecast(s, potId, index, onStep)),
+    refundPot: (potId, onStep) => act((s) => core.refundPot(s, potId, onStep)),
+    claimOwed: (onStep) => act((s) => core.claimOwed(s, onStep)),
     sealBatch: (id, onStep) => act((s) => core.sealBatch(s, id, onStep)),
     clearBatch: (id, onStep) => act((s) => core.clearBatch(s, id, onStep)),
     settleOrders: (id, onStep) => act((s) => core.settleOrders(s, id, onStep)),
     resolve: (id, onStep) => act((s) => core.resolve(s, id, onStep)),
+    voidStaleBatch: (id, onStep) => act((s) => core.voidStaleBatch(s, id, onStep)),
+    voidStaleTally: (market, onStep, round) => act((s) => core.voidStaleTally(s, market, onStep, round)),
+    payCreator: (id, onStep) => act((s) => core.payCreator(s, id, onStep)),
+    topUpFund: (id, amount, onStep) => act((s) => core.topUpFund(s, id, amount, onStep)),
+    openCrowdForecast: (potId, onStep) => act((s) => core.openCrowdForecast(s, potId, onStep)),
+    scorePot: (potId, onStep) => act((s) => core.scorePot(s, potId, onStep)),
+    voidStaleScores: (potId, onStep) => act((s) => core.voidStaleScores(s, potId, onStep)),
+    useGovernance: () => useRead(['governance'], () => core.readGovernance(), 15_000),
+    runScheduled: (call, onStep) => act((s) => core.runScheduled(s, call, onStep)),
 
     addresses: {
       markets: cfg.addresses.markets,
@@ -179,6 +246,8 @@ function liveApi(cfg: ChainConfig): Api {
       usdc: cfg.addresses.usdc,
       chainlinkResolver: cfg.addresses.chainlinkResolver,
       court: cfg.addresses.court,
+      pots: cfg.addresses.pots,
+      governor: cfg.addresses.governor,
     },
     explorer: cfg.explorer,
     chainName: cfg.label,
@@ -202,7 +271,13 @@ function idleApi(reason: string): Api {
     batches: read<Batch[]>([]),
     positions: read<Position[]>([]),
     feeds: read<Feed[]>([]),
-    vote: read({ voted: false, claimed: false, choice: none }),
+    vote: read<MyVote>({ voted: false, claimed: false, choice: none, rewardGiven: 0n }),
+    votes: read<Record<number, MyVote>>({}),
+    pots: read<Pot[]>([]),
+    items: read<PotItem[]>([]),
+    board: read<BoardEntry[]>([]),
+    forecasts: read<{ pot: Pot; item: PotItem }[]>([]),
+    governance: { data: undefined, isLoading: false, error: new ActionError(reason), refetch: () => {} } satisfies Read<Governance>,
   }
   const refuse = async (): Promise<never> => {
     throw new ActionError(reason)
@@ -212,7 +287,7 @@ function idleApi(reason: string): Api {
     useBalances() {
       // only the gas balance exists without the contracts
       const { address } = useWalletState()
-      const gas = async (): Promise<Balances> => ({ bnb: await publicClient.getBalance({ address: address! }), usdc: 0n, cusdc: none, operatorApproved: false })
+      const gas = async (): Promise<Balances> => ({ bnb: await publicClient.getBalance({ address: address! }), usdc: 0n, cusdc: none, operatorApproved: false, owed: none })
       return useRead(['gas', address], gas, 6_000, !!address)
     },
     useMarkets: () => empty.markets,
@@ -221,6 +296,11 @@ function idleApi(reason: string): Api {
     usePositions: () => empty.positions,
     useFeeds: () => empty.feeds,
     useMyVote: () => empty.vote,
+    useMyVotes: () => empty.votes,
+    usePots: () => empty.pots,
+    usePotItems: () => empty.items,
+    usePotBoard: () => empty.board,
+    useMyForecasts: () => empty.forecasts,
     reveal: refuse,
     useRevealed: () => undefined,
     mintTestUsdc: refuse,
@@ -235,11 +315,32 @@ function idleApi(reason: string): Api {
     readShared: refuse,
     vote: refuse,
     claimVote: refuse,
+    disputeCount: refuse,
+    reclaimDispute: refuse,
+    addCourtReward: refuse,
+    reclaimCourtReward: refuse,
+    openPot: refuse,
+    fundPot: refuse,
+    sendForecast: refuse,
+    publishReasons: refuse,
+    openMyForecast: refuse,
+    claimForecast: refuse,
+    refundPot: refuse,
+    claimOwed: refuse,
     sealBatch: refuse,
     clearBatch: refuse,
     settleOrders: refuse,
     resolve: refuse,
-    addresses: { markets: ZERO, token: ZERO, usdc: ZERO, chainlinkResolver: ZERO, court: ZERO },
+    voidStaleBatch: refuse,
+    voidStaleTally: refuse,
+    payCreator: refuse,
+    topUpFund: refuse,
+    openCrowdForecast: refuse,
+    scorePot: refuse,
+    voidStaleScores: refuse,
+    useGovernance: () => empty.governance,
+    runScheduled: refuse,
+    addresses: { markets: ZERO, token: ZERO, usdc: ZERO, chainlinkResolver: ZERO, court: ZERO, pots: ZERO, governor: ZERO },
     explorer: network.explorer,
     chainName: network.label,
     unavailable: reason,

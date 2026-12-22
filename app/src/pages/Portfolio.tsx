@@ -5,6 +5,8 @@ import { ActionButton } from '@/components/ActionButton'
 import { AmountDialog } from '@/components/AmountDialog'
 import { AppShell, PageHeading } from '@/components/AppShell'
 import { EmptyState } from '@/components/EmptyState'
+import { CourtClaims } from '@/components/portfolio/CourtClaims'
+import { MyForecasts } from '@/components/portfolio/MyForecasts'
 import { SealedValue } from '@/components/SealedValue'
 import { GasButton } from '@/components/WalletButton'
 import { Address } from '@/components/ui/Address'
@@ -140,6 +142,24 @@ function WalletCard() {
         </div>
       </div>
 
+      {/* A payout the token did not move when it was due stays owed by the markets contract. Usually that is zero. */}
+      {balances && balances.owed.handle !== NO_HANDLE && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.04] px-5 py-3.5 sm:px-6" data-testid="owed-row">
+          <div className="min-w-0 flex-1">
+            <p className="flex flex-wrap items-center gap-2 text-xs font-semibold text-surface-100">
+              Held back by the markets contract
+              <SealedValue sealed={balances.owed} contract="markets" label="what the markets contract still owes you" size="sm" unit="cUSDC" showHandle={false} />
+            </p>
+            <p className="mt-1 text-[11px] leading-relaxed text-muted">
+              If the token could not move a payout to you when it was due, the rest is kept here and added to your next payout. It is usually zero. Collect sends it now.
+            </p>
+          </div>
+          <ActionButton variant="secondary" size="sm" action={(onStep) => api.claimOwed(onStep)} data-testid="claim-owed">
+            Collect
+          </ActionButton>
+        </div>
+      )}
+
       <AmountDialog
         open={dialog === 'mint'}
         onOpenChange={(o) => !o && setDialog(null)}
@@ -224,7 +244,7 @@ export default function Portfolio() {
 
   return (
     <AppShell>
-      <PageHeading overline="Portfolio" title="What you hold" lead="Your balances, your shares and your waiting orders. Everything marked Only you is stored encrypted and shown after you reveal it." />
+      <PageHeading overline="Portfolio" title="What you hold" lead="Your balances, your shares, your waiting orders, your court votes and your sealed forecasts. Everything marked Only you is stored encrypted and shown after you reveal it." />
 
       {!wallet.connected ? (
         <EmptyState
@@ -289,6 +309,9 @@ export default function Portfolio() {
               </div>
             </section>
           )}
+
+          <CourtClaims markets={markets.data ?? []} now={now} />
+          <MyForecasts byId={byId} now={now} />
 
           <section aria-labelledby="positions-title">
             <div className="mb-3 flex flex-wrap items-end justify-between gap-3">

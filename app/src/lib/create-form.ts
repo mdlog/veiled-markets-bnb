@@ -25,13 +25,17 @@ export const LIMITS = {
   feedWaitSeconds: 2 * 3600,
   /**
    * The sealed court as deployed: a count can be disputed for a day, a second vote then runs as long as the first (at
-   * least a day), and each count gets an hour to be posted. The contract refuses a market that would not wait for it.
+   * least a day), and each of the two counts gets a day to come back (after a day anyone can end a vote whose count
+   * is still missing). The contract refuses a market that would not wait for all of it.
    */
   disputeWindowSeconds: 24 * 3600,
-  countGraceSeconds: 3600,
+  countGraceSeconds: 86_400,
 } as const
 
-/** The earliest deadline the contract accepts for a court market: by then even a disputed count is final. */
+/**
+ * The earliest deadline the contract accepts for a court market: by then even a disputed count is final. Voting
+ * closes, a day for the count, the dispute window, the second vote, a day for its count.
+ */
 export function courtAnswersBy(votingOpens: number, votingCloses: number): number {
   const second = Math.max(votingCloses - votingOpens, LIMITS.disputeWindowSeconds)
   return votingCloses + LIMITS.disputeWindowSeconds + second + 2 * LIMITS.countGraceSeconds
@@ -101,7 +105,7 @@ export function validateMarket(input: NewMarketInput, now: number): FieldErrors 
     if (!(r.votingOpens >= input.tradingEnds)) e.votingOpens = 'Voting opens when trading ends or later.'
     if (!(r.votingCloses > r.votingOpens)) e.votingCloses = 'Voting has to close after it opens.'
     else if (!(input.resolveBy >= courtAnswersBy(r.votingOpens, r.votingCloses))) {
-      e.resolveBy = 'The deadline has to leave room for a dispute: a day after voting closes to dispute the count, a second vote as long as the first (at least a day), and two hours for the counts.'
+      e.resolveBy = 'The deadline has to leave room for a dispute: a day after voting closes to dispute the count, a second vote as long as the first (at least a day), and a day for each of the two counts to come back.'
     }
   }
   return e

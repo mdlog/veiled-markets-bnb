@@ -1,5 +1,6 @@
 // What the screens derive from a market's public record: where it is in its life, how to label it, how to list it.
 import type { Batch, Market } from '@/lib/api'
+import { courtStage } from '@/lib/court'
 import { formatDuration } from '@/lib/format'
 
 export type Phase = 'trading' | 'waiting' | 'voting' | 'resolved'
@@ -7,7 +8,11 @@ export type Phase = 'trading' | 'waiting' | 'voting' | 'resolved'
 export function phaseOf(m: Market, now: number): Phase {
   if (m.outcome !== 'open') return 'resolved'
   if (now < m.tradingEnds) return 'trading'
-  if (m.resolver.kind === 'court' && now >= m.resolver.votingOpens && now < m.resolver.votingCloses) return 'voting'
+  if (m.resolver.kind === 'court') {
+    // either vote of the court: the first, or the second that a dispute opened
+    const stage = courtStage(m.resolver, now)
+    if (stage === 'voting' || stage === 'second-voting') return 'voting'
+  }
   return 'waiting'
 }
 
@@ -21,12 +26,21 @@ export function statusOf(m: Market, now: number): { label: string; tone: StatusT
     return { label: 'Invalid', tone: 'warn' }
   }
   if (phase === 'trading') return { label: 'Open', tone: 'yes' }
-  if (phase === 'voting') return { label: 'Court is voting', tone: 'gold' }
+  if (phase === 'voting') return { label: m.resolver.kind === 'court' && m.resolver.second ? 'Disputed: second vote' : 'Court is voting', tone: 'gold' }
   // After its time a price market still waits: the feed has to report once more before the answer can be proved.
   if (m.resolver.kind === 'chainlink') return { label: now < m.resolver.resolveTime ? 'Waiting for its time' : 'Waiting for the feed', tone: 'warn' }
-  if (now < m.resolver.votingOpens) return { label: 'Voting opens soon', tone: 'warn' }
-  // A count is not the answer at once: on chain it can be disputed for a while before the market takes it over.
-  return { label: m.resolver.tally ? 'Counted, not final yet' : 'Counting the votes', tone: 'warn' }
+  return { label: COURT_WAITING[courtStage(m.resolver, now)], tone: 'warn' }
+}
+
+// A count is not the answer at once: it can be disputed for a while, and a disputed count waits for its second vote.
+const COURT_WAITING: Record<ReturnType<typeof courtStage>, string> = {
+  before: 'Voting opens soon',
+  voting: 'Court is voting',
+  counting: 'Counting the votes',
+  provisional: 'Counted, open to dispute',
+  'second-voting': 'Disputed: second vote',
+  'second-counting': 'Counting the second vote',
+  final: 'Final, resolving',
 }
 
 export const resolverName = (m: Market) => (m.resolver.kind === 'chainlink' ? 'Chainlink price' : 'Sealed court')
@@ -37,8 +51,12 @@ export function nextMoment(m: Market, now: number): { label: string; at: number 
   if (phase === 'resolved') return null
   if (phase === 'trading') return { label: 'Trading ends in', at: m.tradingEnds }
   if (m.resolver.kind === 'chainlink') return now < m.resolver.resolveTime ? { label: 'Feed is read in', at: m.resolver.resolveTime } : null
-  if (now < m.resolver.votingOpens) return { label: 'Voting opens in', at: m.resolver.votingOpens }
-  if (now < m.resolver.votingCloses) return { label: 'Voting closes in', at: m.resolver.votingCloses }
+  const r = m.resolver
+  const stage = courtStage(r, now)
+  if (stage === 'before') return { label: 'Voting opens in', at: r.votingOpens }
+  if (stage === 'voting') return { label: 'Voting closes in', at: r.votingCloses }
+  if (stage === 'provisional' && r.disputeUntil !== undefined) return { label: 'Open to dispute for', at: r.disputeUntil }
+  if (stage === 'second-voting' && r.second) return { label: 'Second vote closes in', at: r.second.votingCloses }
   return null
 }
 
@@ -46,7 +64,7 @@ export function nextMoment(m: Market, now: number): { label: string; at: number 
 export function timeLeftLabel(m: Market, now: number): string {
   if (m.outcome !== 'open') return 'Resolved'
   const next = nextMoment(m, now)
-  if (!next) return m.resolver.kind === 'chainlink' ? 'Waiting for the feed' : m.resolver.tally ? 'Counted, not final yet' : 'Counting the votes'
+  if (!next) return m.resolver.kind === 'chainlink' ? 'Waiting for the feed' : COURT_WAITING[courtStage(m.resolver, now)]
   const left = formatDuration(next.at - now)
   return phaseOf(m, now) === 'trading' ? `${left} left` : `${next.label} ${left}`
 }

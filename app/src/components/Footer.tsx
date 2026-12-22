@@ -88,7 +88,7 @@ export function Footer() {
         <div className="mt-16 flex flex-col items-center justify-between gap-4 border-t border-white/[0.04] pt-8 sm:flex-row">
           <p className="text-xs text-muted">© 2026 Veiled Markets. Built on BNB Chain. {DESIGN_CREDIT}</p>
           <span className="text-xs text-muted">
-            {api.chainName} · test tokens only · unaudited{apiKind === 'mock' ? ' · demo data' : ''}
+            {api.chainName} · test tokens only · no external review{apiKind === 'mock' ? ' · demo data' : ''}
           </span>
         </div>
       </div>

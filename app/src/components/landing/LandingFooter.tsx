@@ -88,7 +88,7 @@ export function LandingFooter() {
             <p>© 2026 Veiled Markets. Built on BNB Chain with Zama FHEVM, Chainlink and OpenZeppelin Confidential Contracts.</p>
             <p>{DESIGN_CREDIT}</p>
           </div>
-          <p className="shrink-0 font-mono text-[11px] uppercase tracking-[0.16em] sm:whitespace-nowrap">{api.chainName} · test tokens only · unaudited</p>
+          <p className="shrink-0 font-mono text-[11px] uppercase tracking-[0.16em] sm:whitespace-nowrap">{api.chainName} · test tokens only · no external review</p>
         </div>
       </Container>
     </footer>

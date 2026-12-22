@@ -3,6 +3,8 @@
 import {
   decodeEventLog,
   encodeAbiParameters,
+  keccak256,
+  toHex,
   type Abi,
   type Account,
   type Address,
@@ -15,23 +17,36 @@ import type { ZamaSDK } from '@zama-fhe/sdk'
 import {
   ActionError,
   NO_HANDLE,
+  POT_LIMITS,
   type Balances,
   type Batch,
   type BatchState,
+  type BoardEntry,
+  type CourtTally,
   type Feed,
+  type ForecastInput,
   type Handle,
   type Market,
+  type MyVote,
   type NewMarketInput,
+  type NewPotInput,
   type OnStep,
   type OrderInput,
   type Outcome,
   type Position,
+  type Pot,
+  type PotItem,
   type Resolver,
   type Sealed,
+  type SealedContract,
+  type SecondVote,
+  type VoteRound,
 } from '@/lib/api/types'
+import { reasonsStore } from '@/lib/reasons'
 import {
   chainlinkResolverAbi,
   confidentialTokenAbi,
+  evidencePotsAbi,
   priceFeedAbi,
   sealedCourtAbi,
   usdcAbi,
@@ -40,6 +55,9 @@ import {
 } from './generated/abis'
 import type { Deployment } from './generated/deployments'
 import { toActionError } from './errors'
+import { createGovernance } from './governance'
+import type { ScheduledCall } from '@/lib/api/types'
+import { createLogReader } from './logs'
 
 export interface ChainConfig {
   name: 'bsc-testnet' | 'local'
@@ -106,21 +124,54 @@ type LensMarket = {
     latest: bigint
     latestAt: bigint
   }
-  court: {
-    opens: bigint
-    closes: bigint
-    voters: number
-    tallySealed: boolean
-    refunded: boolean
-    reward: bigint
-    share: bigint
-    yesVotes: number
-    noVotes: number
-    bond: bigint
-    quorum: number
-    /** What the count said (0: not counted yet). `answered` above is set only once that is final. */
-    counted: number
+  court: LensCourt
+  /** A disputed question's second vote (all zeros when there is none). */
+  second: LensCourt
+}
+type LensCourt = {
+  opens: bigint
+  closes: bigint
+  voters: number
+  tallySealed: boolean
+  refunded: boolean
+  reward: bigint
+  share: bigint
+  yesVotes: number
+  noVotes: number
+  bond: bigint
+  quorum: number
+  /** What the count said (0: not counted yet). `answered` above is set only once that is final. */
+  counted: number
+  disputeUntil: bigint
+  disputeBond: bigint
+  disputer: Address
+  secondVote: Hex
+}
+/** The court's own record of a question, for what the lens leaves out. */
+type CourtRecord = {
+  closes: bigint
+  outcome: number
+  tallySealed: boolean
+  countedAt: bigint
+  child: Hex
+  disputeBondTo: number
+  sealedAt: bigint
+}
+/** What a market's view needs besides the lens: the contract-wide pause, the court's window and its own records. */
+type Context = { paused: boolean; disputeWindow: number; records: Map<string, CourtRecord> }
+const ZERO_ADDRESS = `0x${'00'.repeat(20)}`
+const isZero = (hex: Hex) => BigInt(hex) === 0n
+const BOND_STATE = ['held', 'owed', 'returned', 'forfeited', 'forfeited'] as const
+
+/** A count as the screens show it. A refund with no YES and no NO means the counts were never opened. */
+function tallyOf(c: LensCourt): CourtTally | undefined {
+  if (c.counted === 0) return undefined
+  if (c.refunded && c.yesVotes === 0 && c.noVotes === 0) {
+    return { yes: 0, no: 0, invalid: 0, refunded: true, refundReason: c.voters < c.quorum ? 'quorum' : 'stale' }
   }
+  const tally: CourtTally = { yes: c.yesVotes, no: c.noVotes, invalid: c.voters - c.yesVotes - c.noVotes, refunded: c.refunded }
+  if (c.refunded) tally.refundReason = 'tie'
+  return tally
 }
 type LensBatch = {
   id: number
@@ -152,7 +203,7 @@ function toBatch(b: LensBatch): Batch {
   }
 }
 
-function toMarket(v: LensMarket): Market {
+function toMarket(v: LensMarket, ctx: Context): Market {
   const k = v.market
   let resolver: Resolver
   if (v.kind === 1) {
@@ -169,6 +220,23 @@ function toMarket(v: LensMarket): Market {
     }
   } else {
     const c = v.court
+    const own = ctx.records.get(k.questionId.toLowerCase())
+    const asked = (q: LensCourt, record: CourtRecord | undefined) => (q.tallySealed && q.counted === 0 && record ? Number(record.sealedAt) : undefined)
+    let second: SecondVote | undefined
+    if (!isZero(c.secondVote)) {
+      const d = v.second
+      second = {
+        questionId: c.secondVote,
+        votingOpens: Number(d.opens),
+        votingCloses: Number(d.closes),
+        bond: d.bond,
+        reward: d.reward,
+        voters: d.voters,
+        tally: tallyOf(d),
+        countAskedAt: asked(d, ctx.records.get(c.secondVote.toLowerCase())),
+        share: d.share > 0n ? d.share : undefined,
+      }
+    }
     resolver = {
       kind: 'court',
       address: k.resolver,
@@ -179,8 +247,17 @@ function toMarket(v: LensMarket): Market {
       quorum: c.quorum,
       reward: c.reward,
       voters: c.voters,
-      // the count as soon as it is opened; the market's outcome follows only once the count is final
-      tally: c.counted !== 0 ? { yes: c.yesVotes, no: c.noVotes, invalid: c.voters - c.yesVotes - c.noVotes, refunded: c.refunded } : undefined,
+      // the count as soon as it is opened; the market's outcome follows only once the court has said its last word
+      tally: tallyOf(c),
+      countAskedAt: asked(c, own),
+      share: c.share > 0n ? c.share : undefined,
+      disputeWindow: ctx.disputeWindow,
+      disputeUntil: c.disputeUntil !== 0n ? Number(c.disputeUntil) : undefined,
+      disputeBond: c.disputeBond,
+      disputer: c.disputer.toLowerCase() === ZERO_ADDRESS ? undefined : c.disputer,
+      disputeBondState: second ? (BOND_STATE[own?.disputeBondTo ?? 0] ?? 'held') : undefined,
+      second,
+      final: v.answered === 1 ? 'yes' : v.answered === 2 ? 'no' : v.answered === 3 ? 'invalid' : undefined,
     }
   }
   return {
@@ -196,6 +273,7 @@ function toMarket(v: LensMarket): Market {
     batchSeconds: k.batchSeconds,
     feeBps: k.feeBps,
     blur: 1n << BigInt(k.blurBits),
+    blurBits: k.blurBits,
     liquidity: k.liquidity,
     price: Number(k.price) / 1e18,
     reserveYes: k.reserveYes,
@@ -205,6 +283,8 @@ function toMarket(v: LensMarket): Market {
     sealedBatch: v.previous.id !== 0 && v.previous.state === 1 ? toBatch(v.previous) : undefined,
     volume: k.volume,
     clearedBatches: k.cleared,
+    creatorPaid: k.creatorPaid,
+    paused: ctx.paused,
   }
 }
 
@@ -216,25 +296,71 @@ export function createCore(cfg: ChainConfig, client: PublicClient) {
   const usdc = { address: a.usdc, abi: usdcAbi } as const
   const court = { address: a.court, abi: sealedCourtAbi } as const
   const chainlink = { address: a.chainlinkResolver, abi: chainlinkResolverAbi } as const
-  const contractOf = { markets: a.markets, token: a.token, court: a.court } as const
+  const pots = { address: a.pots, abi: evidencePotsAbi } as const
+  const contractOf: Record<SealedContract, Address> = { markets: a.markets, token: a.token, court: a.court, pots: a.pots }
 
   // ------------------------------------------------------------------------------------------------ reads
+
+  // The court's record of a question, read by field name so that a change in the struct's order cannot shift it.
+  const questionFields = ((sealedCourtAbi as Abi).find((x) => x.type === 'function' && x.name === 'questions') as { outputs: readonly { name: string }[] }).outputs.map((o) => o.name)
+  async function readQuestion(id: Hex): Promise<CourtRecord> {
+    const row = (await client.readContract({ ...court, functionName: 'questions', args: [id] })) as readonly unknown[]
+    const out: Record<string, unknown> = {}
+    questionFields.forEach((name, i) => (out[name] = row[i]))
+    return out as CourtRecord
+  }
+
+  /** How long a count can be disputed: fixed when the court was deployed, so it is read once. */
+  let windowRead: Promise<number> | undefined
+  const disputeWindow = () =>
+    (windowRead ??= client.readContract({ ...court, functionName: 'disputeWindow' }).then(Number, (e) => {
+      windowRead = undefined
+      throw e
+    }))
+
+  /**
+   * Lens views as markets. The lens leaves out three things a screen needs: the contract-wide pause, when a count was
+   * asked for (to know when it can be given up) and where a dispute bond ended up. They are read here, the court's
+   * records only for the questions that are in one of those two states.
+   */
+  async function toMarkets(list: readonly LensMarket[]): Promise<Market[]> {
+    const need = new Set<Hex>()
+    for (const v of list) {
+      if (v.kind !== 2) continue
+      const c = v.court
+      const disputed = !isZero(c.secondVote)
+      if (disputed || (c.tallySealed && c.counted === 0)) need.add(v.market.questionId)
+      if (disputed && v.second.tallySealed && v.second.counted === 0) need.add(c.secondVote)
+    }
+    const [paused, window, records] = await Promise.all([
+      client.readContract({ ...markets, functionName: 'paused' }),
+      disputeWindow(),
+      Promise.all([...need].map(async (id) => [id.toLowerCase(), await readQuestion(id)] as const)),
+    ])
+    const ctx: Context = { paused, disputeWindow: window, records: new Map(records) }
+    return list.map((v) => toMarket(v, ctx))
+  }
 
   /** The newest markets, finished ones included. */
   async function readMarkets(count = 40): Promise<Market[]> {
     const [, list] = await client.readContract({ ...lens, functionName: 'page', args: [0n, BigInt(count)] })
-    return (list as unknown as LensMarket[]).map(toMarket)
+    return toMarkets(list as unknown as LensMarket[])
   }
 
   /** Markets still running, however many finished ones came after them (looks back over the newest 2,000). */
   async function readLiveMarkets(max = 60): Promise<Market[]> {
     const [, list] = await client.readContract({ ...lens, functionName: 'live', args: [2000n, BigInt(max)] })
-    return (list as unknown as LensMarket[]).map(toMarket)
+    return toMarkets(list as unknown as LensMarket[])
   }
 
   async function readMarket(id: number): Promise<Market> {
     const v = await client.readContract({ ...lens, functionName: 'market', args: [BigInt(id)] })
-    return toMarket(v as unknown as LensMarket)
+    return (await toMarkets([v as unknown as LensMarket]))[0]!
+  }
+
+  /** The chain's own clock: the time of its latest block. */
+  async function readClock(): Promise<number> {
+    return Number((await client.getBlock()).timestamp)
   }
 
   /** Every batch that has been sealed, oldest first. */
@@ -270,7 +396,7 @@ export function createCore(cfg: ChainConfig, client: PublicClient) {
 
   async function readBalances(who: Address): Promise<Balances> {
     const w = await client.readContract({ ...lens, functionName: 'wallet', args: [who] })
-    return { bnb: w.native, usdc: w.usdc, cusdc: sealed(w.cusdc), operatorApproved: w.marketsMayTakeCusdc }
+    return { bnb: w.native, usdc: w.usdc, cusdc: sealed(w.cusdc), operatorApproved: w.marketsMayTakeCusdc, owed: sealed(w.owed) }
   }
 
   async function readFeeds(): Promise<Feed[]> {
@@ -280,9 +406,169 @@ export function createCore(cfg: ChainConfig, client: PublicClient) {
       .map((f) => ({ address: f.feed, name: f.name, price: Number(f.price) / 10 ** f.decimals, updatedAt: Number(f.updatedAt) }))
   }
 
-  async function readVote(market: Market, who: Address) {
-    const v = await client.readContract({ ...lens, functionName: 'vote', args: [market.resolver.questionId, who] })
-    return { voted: v.voted, claimed: v.claimed, choice: sealed(v.ballot) }
+  /** A wallet's part in a court question: its ballot and claim in the first vote, and in the second if there is one. */
+  async function readVote(market: Market, who: Address): Promise<MyVote & { second?: MyVote }> {
+    const r = market.resolver
+    const one = async (id: Hex): Promise<MyVote> => {
+      const [v, given] = await Promise.all([
+        client.readContract({ ...lens, functionName: 'vote', args: [id, who] }),
+        client.readContract({ ...court, functionName: 'rewardFrom', args: [id, who] }),
+      ])
+      return { voted: v.voted, claimed: v.claimed, choice: sealed(v.ballot), rewardGiven: given }
+    }
+    const [first, second] = await Promise.all([one(r.questionId), r.kind === 'court' && r.second ? one(r.second.questionId) : undefined])
+    return second ? { ...first, second } : first
+  }
+
+  /** The same for every court market of a list, by market id. */
+  async function readVotes(list: Market[], who: Address): Promise<Record<number, MyVote & { second?: MyVote }>> {
+    const courts = list.filter((m) => m.resolver.kind === 'court')
+    const votes = await Promise.all(courts.map((m) => readVote(m, who)))
+    return Object.fromEntries(courts.map((m, i) => [m.id, votes[i]!]))
+  }
+
+  // ---- evidence pots ----
+
+  type RawPot = Awaited<ReturnType<typeof rawPot>>
+  const rawPot = (id: bigint) => client.readContract({ ...pots, functionName: 'getPot', args: [id] })
+
+  function toPot(id: bigint, p: RawPot, fundedByMe: bigint): Pot {
+    const opening = !isZero(p.pendingSum)
+    const outcome = OUTCOMES[p.outcome] ?? 'open'
+    const askedAt = Number(p.scoresSealedAt) || undefined
+    const scoredAt = Number(p.scoredAt) || undefined
+    // The contract keeps no word for "settled without scores". A pot that took an INVALID outcome, or that fewer
+    // than three forecasts joined, is one by rule; one with no credits at all that was settled a day or more after
+    // its sums were asked for was returned as stale.
+    const returned: Pot['returned'] = !p.scored
+      ? undefined
+      : outcome === 'invalid'
+        ? 'invalid'
+        : p.items < POT_LIMITS.minCrowd
+          ? 'few'
+          : p.pos === 0n && p.neg === 0n && askedAt !== undefined && scoredAt !== undefined && scoredAt >= askedAt + POT_LIMITS.staleAfterSeconds
+            ? 'stale'
+            : undefined
+    return {
+      id: Number(id),
+      marketId: Number(p.market),
+      opener: p.opener,
+      stake: p.stake,
+      fee: p.fee,
+      cutoff: Number(p.cutoff),
+      epochSeconds: p.epoch,
+      prior: p.prior / 10_000,
+      subsidy: p.subsidy,
+      items: p.items,
+      crowd: p.forecastItems > 0 ? { mean: p.forecast / 10_000, items: p.forecastItems, ...(opening ? {} : { asOf: Number(p.openedAt) }) } : undefined,
+      opening,
+      unopened: p.items - p.opened,
+      nextOpeningAt: Number(p.openedAt) + p.epoch,
+      outcome,
+      scoring: p.scoresSealed && !p.scored,
+      scoresAskedAt: askedAt,
+      scored: p.scored,
+      scoredAt,
+      gains: p.scored ? p.gains : undefined,
+      returned,
+      fundedByMe,
+    }
+  }
+
+  async function readPot(id: bigint, who?: Address): Promise<Pot> {
+    const [p, mine] = await Promise.all([rawPot(id), who ? client.readContract({ ...pots, functionName: 'fundedBy', args: [id, who] }) : 0n])
+    return toPot(id, p, mine)
+  }
+
+  /** A market's pots, oldest first. `who`: the wallet whose own funding is read along. */
+  async function readPots(marketId: number, who?: Address): Promise<Pot[]> {
+    const ids = await client.readContract({ ...pots, functionName: 'potsOf', args: [BigInt(marketId)] })
+    return Promise.all(ids.map((id) => readPot(id, who)))
+  }
+
+  const ITEM_PAGE = 100
+  /** Every item of a pot, oldest first (the newest 2,000 at most). */
+  async function readPotItems(potId: number): Promise<PotItem[]> {
+    const out: PotItem[] = []
+    for (let from = 0; from < 2000; from += ITEM_PAGE) {
+      const rows = await client.readContract({ ...pots, functionName: 'getItems', args: [BigInt(potId), from, ITEM_PAGE] })
+      rows.forEach((r, i) => {
+        const reasonsHash = isZero(r.reasonsHash) ? undefined : r.reasonsHash
+        out.push({
+          potId,
+          index: from + i,
+          sender: r.sender,
+          sentAt: Number(r.committedAt),
+          reasonsHash,
+          reasonsPublished: r.reasonsPublished,
+          forecastOpened: r.published,
+          claimed: r.claimed,
+          forecast: sealed(r.forecast),
+          paid: sealed(r.paid),
+          reasonsHere: reasonsStore.get(reasonsHash),
+        })
+      })
+      if (rows.length < ITEM_PAGE) break
+    }
+    return out
+  }
+
+  // Published reasons live in events only: the contract checks the text against its hash and does not store it.
+  const reasonsLog = createLogReader(client, { address: a.pots, abi: evidencePotsAbi as Abi, eventName: 'ReasonsPublished', fromBlock: BigInt(a.block) })
+  /** Forecasts their senders opened, as read here once: handle -> basis points. */
+  const openedForecasts = new Map<string, number>()
+
+  /**
+   * What a pot's items show in public: reasons published after the cutoff and forecasts their senders opened. An
+   * opened forecast is still a ciphertext that anyone may decrypt, so reading it needs the encryption SDK, which this
+   * app builds per wallet: without a session the entry says the forecast is open but carries no number.
+   */
+  async function readPotBoard(potId: number, s?: Session): Promise<BoardEntry[]> {
+    const items = (await readPotItems(potId)).filter((it) => it.reasonsPublished || it.forecastOpened)
+    if (!items.length) return []
+    const texts = new Map<number, string>()
+    if (items.some((it) => it.reasonsPublished)) {
+      for (const log of await reasonsLog.read()) {
+        if (Number(log.args.potId) === potId) texts.set(Number(log.args.index), String(log.args.text))
+      }
+    }
+    const unread = items.filter((it) => it.forecastOpened && !openedForecasts.has(it.forecast.handle)).map((it) => it.forecast.handle)
+    if (s && unread.length) {
+      try {
+        const { values } = await publicValues(s, unread)
+        for (const h of unread) if (values[h] !== undefined) openedForecasts.set(h, Number(values[h]))
+      } catch {
+        // the numbers stay unread this time; the entries still say that they are open
+      }
+    }
+    return items.map((it) => {
+      const bps = openedForecasts.get(it.forecast.handle)
+      return {
+        potId,
+        index: it.index,
+        sender: it.sender,
+        sentAt: it.sentAt,
+        reasons: it.reasonsPublished ? texts.get(it.index) : undefined,
+        forecast: bps === undefined ? undefined : bps / 10_000,
+        forecastOpened: it.forecastOpened,
+      }
+    })
+  }
+
+  /** A wallet's own items in the newest pots, newest first. There is no index by sender, so the pots are read through. */
+  async function readMyForecasts(who: Address, lookback = 40): Promise<{ pot: Pot; item: PotItem }[]> {
+    const count = await client.readContract({ ...pots, functionName: 'potCount' })
+    const ids: bigint[] = []
+    for (let id = count; id >= 1n && ids.length < lookback; id--) ids.push(id)
+    const found = await Promise.all(
+      ids.map(async (id) => {
+        const pot = await readPot(id, who)
+        if (pot.items === 0) return []
+        const mine = (await readPotItems(pot.id)).filter((it) => it.sender.toLowerCase() === who.toLowerCase())
+        return mine.reverse().map((item) => ({ pot, item }))
+      }),
+    )
+    return found.flat()
   }
 
   // ------------------------------------------------------------------------------------------------ sending
@@ -326,7 +612,7 @@ export function createCore(cfg: ChainConfig, client: PublicClient) {
 
   // ------------------------------------------------------------------------------------------------ sealed values
 
-  async function reveal(s: Session, handles: Handle[], contract: keyof typeof contractOf): Promise<Record<Handle, bigint>> {
+  async function reveal(s: Session, handles: Handle[], contract: SealedContract): Promise<Record<Handle, bigint>> {
     const out: Record<Handle, bigint> = {}
     const wanted = [...new Set(handles)].filter((h) => {
       if (h === NO_HANDLE) out[h] = 0n
@@ -491,9 +777,18 @@ export function createCore(cfg: ChainConfig, client: PublicClient) {
     }
   }
 
-  async function vote(s: Session, market: Market, choice: 'yes' | 'no' | 'invalid', onStep?: OnStep) {
-    if (market.resolver.kind !== 'court') throw new ActionError('Nobody votes on this market: a price feed answers it.')
-    await ensureUsdcAllowance(s, a.court, market.resolver.bond, 'the court', onStep)
+  /** The question id and bond of one vote of a court market. */
+  function voteOf(market: Market, round: VoteRound = 'first'): { id: Hex; bond: bigint } {
+    const r = market.resolver
+    if (r.kind !== 'court') throw new ActionError('Nobody votes on this market: a price feed answers it.')
+    if (round === 'first') return { id: r.questionId, bond: r.bond }
+    if (!r.second) throw new ActionError('This count has not been disputed, so there is no second vote.')
+    return { id: r.second.questionId, bond: r.second.bond }
+  }
+
+  async function vote(s: Session, market: Market, choice: 'yes' | 'no' | 'invalid', onStep?: OnStep, round: VoteRound = 'first') {
+    const q = voteOf(market, round)
+    await ensureUsdcAllowance(s, a.court, q.bond, 'the court', onStep)
     let enc: { encryptedValues: readonly Hex[]; inputProof: Hex }
     try {
       onStep?.('encrypting')
@@ -506,12 +801,188 @@ export function createCore(cfg: ChainConfig, client: PublicClient) {
     } catch (e) {
       throw toActionError(e, 'Encrypting the ballot')
     }
-    await send(s, 'Sending the sealed ballot', { ...court, functionName: 'vote', args: [market.resolver.questionId, enc.encryptedValues[0], enc.inputProof] }, onStep)
+    await send(s, 'Sending the sealed ballot', { ...court, functionName: 'vote', args: [q.id, enc.encryptedValues[0], enc.inputProof] }, onStep)
     onStep?.('done')
   }
 
-  async function claimVote(s: Session, market: Market, onStep?: OnStep) {
-    await send(s, 'Claiming', { ...court, functionName: 'claim', args: [market.resolver.questionId, s.address] }, onStep)
+  async function claimVote(s: Session, market: Market, onStep?: OnStep, round: VoteRound = 'first') {
+    await send(s, 'Claiming', { ...court, functionName: 'claim', args: [voteOf(market, round).id, s.address] }, onStep)
+    onStep?.('done')
+  }
+
+  /** Posts the dispute bond and opens the second vote. The bond is read from the chain at this moment. */
+  async function disputeCount(s: Session, market: Market, onStep?: OnStep) {
+    const { id } = voteOf(market)
+    const bond = await client.readContract({ ...court, functionName: 'disputeBondOf', args: [id] })
+    await ensureUsdcAllowance(s, a.court, bond, 'the court', onStep)
+    await send(s, 'Disputing the count', { ...court, functionName: 'dispute', args: [id] }, onStep)
+    onStep?.('done')
+  }
+
+  async function reclaimDispute(s: Session, market: Market, onStep?: OnStep) {
+    await send(s, 'Returning the dispute bond', { ...court, functionName: 'reclaimDispute', args: [voteOf(market).id] }, onStep)
+    onStep?.('done')
+  }
+
+  async function addCourtReward(s: Session, market: Market, amount: bigint, onStep?: OnStep, round: VoteRound = 'first') {
+    await ensureUsdcAllowance(s, a.court, amount, 'the court', onStep)
+    await send(s, 'Adding to the reward', { ...court, functionName: 'addReward', args: [voteOf(market, round).id, amount] }, onStep)
+    onStep?.('done')
+  }
+
+  async function reclaimCourtReward(s: Session, market: Market, onStep?: OnStep, round: VoteRound = 'first') {
+    await send(s, 'Taking the reward back', { ...court, functionName: 'reclaimReward', args: [voteOf(market, round).id] }, onStep)
+    onStep?.('done')
+  }
+
+  // ---- evidence pots ----
+
+  async function openPot(s: Session, input: NewPotInput, onStep?: OnStep): Promise<{ id: number }> {
+    await ensureUsdcAllowance(s, a.pots, input.subsidy, 'the evidence pots', onStep)
+    const { logs } = await send(
+      s,
+      'Opening the pot',
+      { ...pots, functionName: 'open', args: [BigInt(input.marketId), input.stake, input.fee, BigInt(input.cutoff), input.epochSeconds, Math.round(input.prior * 10_000), input.subsidy] },
+      onStep,
+    )
+    const id = eventArg<bigint>(logs, evidencePotsAbi as Abi, 'PotOpened', 'potId')
+    onStep?.('done')
+    return { id: Number(id ?? (await client.readContract({ ...pots, functionName: 'potCount' }))) }
+  }
+
+  async function fundPot(s: Session, potId: number, amount: bigint, onStep?: OnStep) {
+    await ensureUsdcAllowance(s, a.pots, amount, 'the evidence pots', onStep)
+    await send(s, 'Adding to the subsidy', { ...pots, functionName: 'fund', args: [BigInt(potId), amount] }, onStep)
+    onStep?.('done')
+  }
+
+  /**
+   * Sends a sealed forecast: the probability of YES in basis points, encrypted for the pots contract. With reasons,
+   * their hash goes on chain and the text is kept in this browser (before the transaction is sent, so it cannot be
+   * lost between the two).
+   */
+  async function sendForecast(s: Session, input: ForecastInput, onStep?: OnStep): Promise<{ index: number }> {
+    const bps = Math.round(input.percent * 100)
+    if (!(bps >= 0 && bps <= 10_000)) throw new ActionError('A forecast is a probability between 0% and 100%.')
+    let reasonsHash: Hex = NO_HANDLE
+    if (input.reasons) {
+      const bytes = toHex(input.reasons)
+      if ((bytes.length - 2) / 2 > POT_LIMITS.maxReasonsBytes) throw new ActionError('The reasons are too long: at most 8,000 bytes fit in the transaction that publishes them.')
+      reasonsHash = keccak256(bytes)
+      reasonsStore.set(reasonsHash, input.reasons)
+    }
+    const id = BigInt(input.potId)
+    const p = await rawPot(id)
+    await ensureUsdcAllowance(s, a.pots, p.stake + p.fee, 'the evidence pots', onStep)
+    let enc: { encryptedValues: readonly Hex[]; inputProof: Hex }
+    try {
+      onStep?.('encrypting')
+      const sdk = await s.sdk()
+      enc = (await sdk.encrypt({ values: [{ value: BigInt(bps), type: 'euint32' as const }], contractAddress: a.pots, userAddress: s.address })) as never
+    } catch (e) {
+      throw toActionError(e, 'Encrypting the forecast')
+    }
+    const { logs } = await send(s, 'Sending the sealed forecast', { ...pots, functionName: 'commit', args: [id, enc.encryptedValues[0], enc.inputProof, reasonsHash] }, onStep)
+    const index = eventArg<number>(logs, evidencePotsAbi as Abi, 'Committed', 'index')
+    onStep?.('done')
+    return { index: Number(index ?? p.items) }
+  }
+
+  async function publishReasons(s: Session, potId: number, index: number, text: string, onStep?: OnStep) {
+    await send(s, 'Publishing the reasons', { ...pots, functionName: 'publishReasons', args: [BigInt(potId), index, text] }, onStep)
+    onStep?.('done')
+  }
+
+  async function openMyForecast(s: Session, potId: number, index: number, onStep?: OnStep) {
+    await send(s, 'Opening your forecast', { ...pots, functionName: 'publishForecast', args: [BigInt(potId), index] }, onStep)
+    onStep?.('done')
+  }
+
+  async function claimForecast(s: Session, potId: number, index: number, onStep?: OnStep) {
+    await send(s, 'Claiming', { ...pots, functionName: 'claim', args: [BigInt(potId), index] }, onStep)
+    onStep?.('done')
+  }
+
+  async function refundPot(s: Session, potId: number, onStep?: OnStep) {
+    await send(s, 'Returning the unspent subsidy', { ...pots, functionName: 'refund', args: [BigInt(potId), s.address] }, onStep)
+    onStep?.('done')
+  }
+
+  /** Opens a pot's crowd forecast: asks for the sum of all forecasts to be decrypted (if no sum is waiting), then posts it. */
+  async function openCrowdForecast(s: Session, potId: number, onStep?: OnStep) {
+    const id = BigInt(potId)
+    let p = await rawPot(id)
+    if (isZero(p.pendingSum)) {
+      await send(s, 'Asking for the sum of the forecasts', { ...pots, functionName: 'sealForecast', args: [id] }, onStep)
+      p = await rawPot(id)
+    }
+    let opened: Awaited<ReturnType<typeof publicValues>>
+    try {
+      onStep?.('decrypting')
+      opened = await publicValues(s, [p.pendingSum])
+    } catch (e) {
+      throw toActionError(e, 'Fetching the decrypted sum')
+    }
+    await send(s, 'Posting the crowd forecast', { ...pots, functionName: 'postForecast', args: [id, BigInt(opened.values[p.pendingSum] as bigint), opened.proof] }, onStep)
+    onStep?.('done')
+  }
+
+  /**
+   * Takes the market's outcome for a pot, then fixes the payment rule from the two opened sums. A pot of an INVALID
+   * market, or one that fewer than three forecasts joined, is settled by the first call alone: nothing is opened.
+   */
+  async function scorePot(s: Session, potId: number, onStep?: OnStep) {
+    const id = BigInt(potId)
+    let p = await rawPot(id)
+    if (p.scored) throw new ActionError('This pot is already scored.')
+    if (!p.scoresSealed) {
+      await send(s, 'Taking the market’s outcome', { ...pots, functionName: 'sealScores', args: [id] }, onStep)
+      p = await rawPot(id)
+      if (p.scored) return void onStep?.('done')
+    }
+    const [up, all] = await client.readContract({ ...pots, functionName: 'scoreHandles', args: [id] })
+    let opened: Awaited<ReturnType<typeof publicValues>>
+    try {
+      onStep?.('decrypting')
+      opened = await publicValues(s, [up, all])
+    } catch (e) {
+      throw toActionError(e, 'Fetching the decrypted sums')
+    }
+    await send(s, 'Fixing the scores', { ...pots, functionName: 'postScores', args: [id, BigInt(opened.values[up] as bigint), BigInt(opened.values[all] as bigint), opened.proof] }, onStep)
+    onStep?.('done')
+  }
+
+  /** Returns every stake and the subsidy of a pot whose two sums have not come back a day after they were asked for. */
+  async function voidStaleScores(s: Session, potId: number, onStep?: OnStep) {
+    await send(s, 'Returning the pot', { ...pots, functionName: 'voidStaleScores', args: [BigInt(potId)] }, onStep)
+    onStep?.('done')
+  }
+
+  // ---- leftovers and the market's own permissionless steps ----
+
+  async function claimOwed(s: Session, onStep?: OnStep) {
+    await send(s, 'Collecting what was held back', { ...markets, functionName: 'claimOwed', args: [] }, onStep)
+    onStep?.('done')
+  }
+
+  async function payCreator(s: Session, marketId: number, onStep?: OnStep) {
+    await send(s, 'Paying the creator', { ...markets, functionName: 'payCreator', args: [BigInt(marketId)] }, onStep)
+    onStep?.('done')
+  }
+
+  async function topUpFund(s: Session, marketId: number, amount: bigint, onStep?: OnStep) {
+    await ensureUsdcAllowance(s, a.markets, amount, 'the markets contract', onStep)
+    await send(s, 'Topping up the noise fund', { ...markets, functionName: 'topUpFund', args: [BigInt(marketId), amount] }, onStep)
+    onStep?.('done')
+  }
+
+  async function voidStaleBatch(s: Session, marketId: number, onStep?: OnStep) {
+    await send(s, 'Refunding the batch', { ...markets, functionName: 'voidStaleBatch', args: [BigInt(marketId)] }, onStep)
+    onStep?.('done')
+  }
+
+  async function voidStaleTally(s: Session, market: Market, onStep?: OnStep, round: VoteRound = 'first') {
+    await send(s, 'Ending the vote as undecided', { ...court, functionName: 'voidStaleTally', args: [voteOf(market, round).id] }, onStep)
     onStep?.('done')
   }
 
@@ -566,33 +1037,65 @@ export function createCore(cfg: ChainConfig, client: PublicClient) {
   }
 
   /**
-   * Moves a market whose time has come as far as it can go: submits the price round or opens the court's count, then
-   * has the market take the answer. A court's count is not the answer at once: it can be disputed for a while, and a
-   * disputed count waits for its second vote. Until it is final this throws, saying what the market is waiting for.
+   * Moves a market whose time has come as far as it can go: submits the price round or opens the court's count (and,
+   * if that count was disputed, the second vote's), then has the market take the answer. A court's count is not the
+   * answer at once: it can be disputed for a while, and a disputed count waits for its second vote. Until there is a
+   * last word this throws, saying what the market is waiting for.
    */
   async function resolve(s: Session, marketId: number, onStep?: OnStep) {
     const id = BigInt(marketId)
     const k = await client.readContract({ ...markets, functionName: 'getMarket', args: [id] })
     const now = Number((await client.getBlock()).timestamp)
     const answered = async () => (await client.readContract({ ...chainlink, address: k.resolver, functionName: 'resultOf', args: [k.questionId] }))[0]
+    const utc = (unix: number) => `${new Date(unix * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC`
     let waiting = 'The answer is not in yet.'
     if (!(await answered())) {
       if (k.resolver.toLowerCase() === a.chainlinkResolver.toLowerCase()) await settlePrice(s, k.questionId, now, onStep)
       else if (k.resolver.toLowerCase() === a.court.toLowerCase()) {
-        await countVotes(s, k.questionId, now, onStep)
-        // questions(id): … outcome [3] … countedAt [13] … child, the second vote of a disputed count [16]
-        const q = await client.readContract({ ...court, functionName: 'questions', args: [k.questionId] })
-        if (q[3] !== 0 && BigInt(q[16]) !== 0n) waiting = 'The votes are counted, and the count was disputed. A second vote has the last word.'
-        else if (q[3] !== 0) {
-          const until = Number(q[13]) + Number(await client.readContract({ ...court, functionName: 'disputeWindow' }))
-          waiting = `The votes are counted. The count can be disputed until ${new Date(until * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC, and the market resolves after that.`
+        const first = await countVotes(s, k.questionId, now, onStep)
+        if (first.outcome === 0) throw new ActionError('Voting is still open.')
+        if (!isZero(first.child)) {
+          const second = await countVotes(s, first.child, now, onStep)
+          if (second.outcome === 0) {
+            waiting = `The count was disputed. The second vote is open until ${utc(Number(second.closes))}, and its count is the last word.`
+          }
+        } else {
+          const until = Number(first.countedAt) + (await disputeWindow())
+          waiting = `The votes are counted. The count can be disputed until ${utc(until)}, and the market resolves after that.`
         }
       }
     }
-    if (await answered()) await send(s, 'Resolving the market', { ...markets, functionName: 'resolve', args: [id] }, onStep)
-    else if (now > Number(k.resolveBy)) await send(s, 'Cancelling the unresolved market', { ...markets, functionName: 'cancelUnresolved', args: [id] }, onStep)
-    else throw new ActionError(waiting)
+    const ends = (await answered()) ? 'resolve' : now > Number(k.resolveBy) ? 'cancelUnresolved' : undefined
+    if (!ends) throw new ActionError(waiting)
+    // Two days after the deadline the contract ends the market whatever is pending, and refunds that: from then on a
+    // last batch that cannot be cleared no longer stands in the way.
+    try {
+      await clearLastBatch(s, marketId, onStep)
+    } catch (e) {
+      if (now <= Number(k.resolveBy) + 2 * 86_400) throw e
+    }
+    if (ends === 'resolve') await send(s, 'Resolving the market', { ...markets, functionName: 'resolve', args: [id] }, onStep)
+    else await send(s, 'Cancelling the unresolved market', { ...markets, functionName: 'cancelUnresolved', args: [id] }, onStep)
     onStep?.('done')
+  }
+
+  /**
+   * A market does not end over orders: one sent before the end of trading always trades, and the contract refuses
+   * to resolve while a batch is pending. So the last batch is sealed and cleared here first. If its totals cannot
+   * be fetched this throws; a day after it was sealed anyone can refund it instead (voidStaleBatch).
+   */
+  async function clearLastBatch(s: Session, marketId: number, onStep?: OnStep) {
+    // these are steps on the way: the caller says when the whole thing is done
+    const quiet: OnStep | undefined = onStep && ((step, detail) => void (step !== 'done' && onStep(step, detail)))
+    let m = await readMarket(marketId)
+    if (m.sealedBatch) {
+      await clearBatch(s, marketId, quiet)
+      m = await readMarket(marketId)
+    }
+    if (m.openBatch.traders > 0) {
+      await sealBatch(s, marketId, quiet)
+      await clearBatch(s, marketId, quiet)
+    }
   }
 
   /** Finds the feed round that was the latest at the question's time; the contract checks it. */
@@ -614,20 +1117,35 @@ export function createCore(cfg: ChainConfig, client: PublicClient) {
     throw new ActionError('Could not find the feed round for the resolve time.')
   }
 
-  async function countVotes(s: Session, question: Hex, now: number, onStep?: OnStep) {
-    let q = await client.readContract({ ...court, functionName: 'questions', args: [question] })
-    if (now < Number(q[1])) throw new ActionError('Voting is still open.')
-    if (!q[4]) {
+  /**
+   * Opens and posts the count of one vote, if its voting is over and it has no count yet. Returns the court's record
+   * of the question as it is afterwards (`outcome` 0: voting is still open).
+   */
+  async function countVotes(s: Session, question: Hex, now: number, onStep?: OnStep): Promise<CourtRecord> {
+    let q = await readQuestion(question)
+    if (q.outcome !== 0 || now < Number(q.closes)) return q
+    if (!q.tallySealed) {
       await send(s, 'Closing the vote', { ...court, functionName: 'sealTally', args: [question] }, onStep)
-      q = await client.readContract({ ...court, functionName: 'questions', args: [question] })
+      q = await readQuestion(question)
+      // below the quorum that call ends the vote by itself: there is nothing to count
+      if (q.outcome !== 0) return q
     }
-    if (q[3] !== 0) return
     const [yes, no] = await client.readContract({ ...court, functionName: 'tallyHandles', args: [question] })
     onStep?.('decrypting')
     const opened = await publicValues(s, [yes, no]).catch((e) => {
       throw toActionError(e, 'Fetching the decrypted count')
     })
     await send(s, 'Publishing the count', { ...court, functionName: 'finalize', args: [question, Number(opened.values[yes]), Number(opened.values[no]), opened.proof] }, onStep)
+    return readQuestion(question)
+  }
+
+  // ---- governance: who can change what, and the governor's queue (./governance) ----
+
+  const governance = createGovernance(cfg, client)
+
+  /** Runs a scheduled call whose delay has passed. Anyone may: the governor checks the time, not the sender. */
+  async function runScheduled(s: Session, call: ScheduledCall, onStep?: OnStep) {
+    await send(s, 'Running the scheduled call', governance.executeCall(call), onStep)
   }
 
   return {
@@ -640,6 +1158,12 @@ export function createCore(cfg: ChainConfig, client: PublicClient) {
     readBalances,
     readFeeds,
     readVote,
+    readVotes,
+    readClock,
+    readPots,
+    readPotItems,
+    readPotBoard,
+    readMyForecasts,
     reveal,
     mintTestUsdc,
     shield,
@@ -653,10 +1177,31 @@ export function createCore(cfg: ChainConfig, client: PublicClient) {
     readShared,
     vote,
     claimVote,
+    disputeCount,
+    reclaimDispute,
+    addCourtReward,
+    reclaimCourtReward,
+    openPot,
+    fundPot,
+    sendForecast,
+    publishReasons,
+    openMyForecast,
+    claimForecast,
+    refundPot,
+    openCrowdForecast,
+    scorePot,
+    voidStaleScores,
+    claimOwed,
+    payCreator,
+    topUpFund,
+    voidStaleBatch,
+    voidStaleTally,
     sealBatch,
     clearBatch,
     settleOrders,
     resolve,
+    readGovernance: governance.read,
+    runScheduled,
   }
 }
 

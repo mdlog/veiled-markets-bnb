@@ -7,10 +7,10 @@
 // before an order would be sealed again after it. A value the user has revealed once is therefore decrypted again
 // when its handle changes (no new signature: the permit signed for the first reveal still holds), until they hide it.
 import { useSyncExternalStore } from 'react'
-import { api, NO_HANDLE, type Handle, type Sealed } from '@/lib/api'
+import { api, NO_HANDLE, type Handle, type Sealed, type SealedContract } from '@/lib/api'
 import { errorMessage } from '@/lib/errors'
 
-export type SealedContract = 'markets' | 'token' | 'court'
+export type { SealedContract }
 
 const busy = new Set<Handle>()
 const failed = new Map<Handle, string>()

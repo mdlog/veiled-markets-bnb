@@ -1,6 +1,6 @@
 // The docs: how the market works, told for the people who use it. The facts are docs/DESIGN.md's; the contract
 // addresses come from the API.
-import { AlertTriangle, BookOpen, ChevronRight, Coins, Eye, FileText, Gavel, Info, LifeBuoy, Lightbulb, ListOrdered, Lock, MapPin, Scale, Waves } from 'lucide-react'
+import { AlertTriangle, Ban, BookOpen, ChevronRight, Clock, Coins, Eye, FileText, Gavel, Info, KeyRound, LifeBuoy, Lightbulb, ListOrdered, Lock, MapPin, Scale, Swords, Target, Waves } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { AppShell } from '@/components/AppShell'
@@ -25,6 +25,11 @@ function SectionHeader({ id, icon: Icon, title }: { id: string; icon: ComponentT
 const P = ({ children }: { children: ReactNode }) => <p className="mb-4 text-sm leading-relaxed">{children}</p>
 const B = ({ children }: { children: ReactNode }) => <strong className="font-semibold text-surface-100">{children}</strong>
 const H3 = ({ children }: { children: ReactNode }) => <h3 className="mb-3 mt-8 text-sm font-semibold text-white">{children}</h3>
+const Jump = ({ to, children }: { to: string; children: ReactNode }) => (
+  <a href={`#${to}`} className="text-brand-400 hover:text-brand-300">
+    {children}
+  </a>
+)
 
 function Bullets({ items }: { items: ReactNode[] }) {
   return (
@@ -119,6 +124,16 @@ const TOC = [
     group: 'Markets',
     items: [
       { id: 'resolution', label: 'How markets are decided' },
+      { id: 'disputes', label: 'Disputing a count' },
+      { id: 'times', label: 'A market’s times' },
+      { id: 'invalid', label: 'What INVALID pays' },
+      { id: 'evidence', label: 'Evidence pots' },
+    ],
+  },
+  {
+    group: 'Limits',
+    items: [
+      { id: 'governance', label: 'Who can change what' },
       { id: 'failures', label: 'If something fails' },
       { id: 'limits', label: 'Not in this version' },
     ],
@@ -206,6 +221,8 @@ export default function Docs() {
     ['USDC (test)', api.addresses.usdc, 'The plain test token behind cUSDC. Anyone can mint it'],
     ['Chainlink resolver', api.addresses.chainlinkResolver, 'Reads a price feed at a set time'],
     ['Sealed court', api.addresses.court, 'Encrypted votes on questions no feed can answer'],
+    ['Evidence pots', api.addresses.pots, 'Sealed forecasts on a market, their mean and their payment'],
+    ['Governor', api.addresses.governor, 'Owns the markets, the price resolver and the pots. A public queue with a delay'],
   ]
 
   return (
@@ -279,7 +296,7 @@ export default function Docs() {
                 },
                 {
                   title: 'Batch',
-                  body: 'Orders join the market’s open batch. Its clock starts with the first order, so others have time to join. Once it is old enough anyone can seal it. The contract then adds the noise fund’s own random order and marks three totals for decryption: USDC buying Yes, USDC buying No, and net Yes sold.',
+                  body: 'Orders join the market’s open batch. Its clock starts with the first order, so others have time to join. Once it is old enough, or trading has ended, anyone can seal it. The contract then adds the noise fund’s own random order and marks three totals for decryption: USDC buying Yes, USDC buying No, and net Yes sold.',
                 },
                 { title: 'Clear', body: 'The three totals are decrypted and submitted with the signatures of the decryption network. The contract works out one price for everybody and moves the pool.' },
                 { title: 'Fill', body: 'Each order is filled at that price. Shares and cash are computed on ciphertext, so the amounts stay sealed. Only you can reveal yours.' },
@@ -332,7 +349,10 @@ export default function Docs() {
             <Bullets items={[...PUBLIC_BY_DESIGN, 'When a market ends, its creator gets the noise fund’s remainder back and so learns its total, but not any single order of it.']} />
             <H3>What you trust</H3>
             <Bullets items={TRUSTED} />
-            <P>The owner of the contracts can pause new orders and new markets. The owner can never stop settling, redeeming or withdrawing.</P>
+            <P>
+              No key in these contracts can change a running market, or stop anyone from cancelling, settling, redeeming or withdrawing. A pause stops new markets,
+              new orders and new forecasts, nothing else. <Jump to="governance">Who can change what</Jump> lists every key and what it can do.
+            </P>
             <Callout>
               You can show a position to one address without publishing it: see <Link to="/verify" className="text-brand-400 hover:text-brand-300">Verify</Link>.
             </Callout>
@@ -347,9 +367,18 @@ export default function Docs() {
             </P>
             <P>
               The money behind it is the <B>noise fund</B>. The market’s creator pays for it (six times the blur), the fees on buys are added to it, and it goes back to the
-              creator when the market is over. In a simulation of 1,500 batches under four price paths, 25 runs each, a fund of six times the blur never failed to pay for
-              its order. If it ever cannot pay, the batch’s totals are replaced by zeros before anything is opened, and the batch is refunded. Totals without noise are
-              never decrypted.
+              creator when the market is over.
+            </P>
+            <P>
+              What the fund cannot avoid is a trend. It buys both sides whatever the price, so on a long one-way move it keeps buying the side that is losing value. A slow
+              move from 50% to 97% costs it about two of its four blurs of cash. <B>Fees are what pay for that.</B> In a test where the price moved from 50% to 97% in 100
+              even steps and stayed there for 100 batches, a fund with a 1% fee never ran short. A fund with no fee could not pay for its order in about a quarter of the
+              batches.
+            </P>
+            <P>
+              Nobody loses money when the fund cannot pay. The batch’s totals are replaced by zeros before anything is opened, a flag says so, and the batch is refunded.
+              That goes on until somebody tops the fund up, and anyone can. Totals without noise are never decrypted. A market with no fee is allowed, and this is what it
+              risks.
             </P>
             <Callout tone="warn">It is a blur, not a guarantee. How well it hides you depends on the size of your order next to the blur.</Callout>
             <P>For one order alone in a batch, measured by simulation:</P>
@@ -383,19 +412,251 @@ export default function Docs() {
                   Sealed court
                 </p>
                 <p className="text-[13px] leading-relaxed text-text">
-                  Voters post an equal bond and an encrypted vote: Yes, No or Invalid. Only the counts are opened, when voting ends. Nobody can copy an earlier vote, and no
-                  single ballot is ever opened. The winning side splits all bonds and any reward, paid as a confidential transfer.
+                  Voters post an equal bond and an encrypted vote: Yes, No or Invalid. Only the Yes and No counts are opened, when voting ends. Nobody can copy an earlier
+                  vote, and no single ballot is ever opened. The side with the most votes splits all bonds and any reward, paid as a confidential transfer.
                 </p>
               </div>
             </div>
             <P>
               <B>A price market can take up to an hour to resolve after its time.</B> That a round was the live one at T can only be proved once the feed has reported again
               after T, and Chainlink’s feeds on BNB Smart Chain testnet report every 30 seconds to 60 minutes. For the same reason the recurring price rounds (will BTC be
-              above its price now, at the top of the next hour?) are hourly, not every few minutes.
+              above its price now, at the top of the next hour?) are hourly, not every few minutes. “Its price now” is the feed’s latest report when the round is
+              created, which can itself be up to an hour old.
             </P>
             <P>
-              Below the court’s quorum, or on a tie, every voter is refunded and the market is <B>INVALID</B>. INVALID pays Yes holders the last price and No holders the
-              rest, so nobody loses everything to a question that could not be answered.
+              <B>A court’s count is not the answer yet.</B> It is provisional for 24 hours, and anyone can dispute it in that time. The market takes no answer, and nobody
+              is paid, until the window has passed with no dispute or a second vote has been counted. See <Jump to="disputes">Disputing a count</Jump>.
+            </P>
+            <P>
+              <B>Ballots are secret, but not receipt-free.</B> A voter can read their own ballot back, and can let somebody else read it. So a voter can show a buyer how
+              they voted. What stands against bought votes is the bond every voter posts, the dispute, and the second vote’s doubled bond.
+            </P>
+            <P>
+              Below the court’s quorum, or on a tie, every voter is refunded and the market is <B>INVALID</B>. See <Jump to="invalid">What INVALID pays</Jump>.
+            </P>
+          </section>
+
+          <section className="mb-16">
+            <SectionHeader id="disputes" icon={Swords} title="Disputing a count" />
+            <P>
+              An honest majority of a small vote is a strong thing to ask for. So the first count of a court is only provisional, and anyone who thinks it is wrong can
+              call a second vote.
+            </P>
+            <Steps
+              steps={[
+                { title: 'The count', body: 'When voting ends, the Yes and No counts are opened. The outcome they give is provisional.' },
+                {
+                  title: 'The dispute window',
+                  body: 'For 24 hours anyone can dispute the count by posting a bond in plain USDC. The bond is twice what the voters bonded together, never less than twice the bonds of a quorum, and never more than a fixed ceiling, so a large vote cannot price a dispute out. The market page shows the amount. If nobody disputes, the count is final when the window closes.',
+                },
+                {
+                  title: 'The second vote',
+                  body: 'A dispute opens a second vote on the same question at once. Every voter posts twice the bond of the first vote. It runs at least as long as the first vote did.',
+                },
+                { title: 'The last word', body: 'The count of the second vote is final. A count can be disputed once: there is no third vote, which would only move the same trust one step further.' },
+              ]}
+            />
+            <H3>Who is paid what</H3>
+            <Table
+              head={['How it ends', 'The first vote’s bonds and reward', 'The disputer’s bond']}
+              rows={[
+                ['Nobody disputes', 'Its winners split them', 'None was posted'],
+                ['The second vote gives the same outcome', 'Its winners split them', 'The winners of the second vote split it'],
+                [
+                  'The second vote gives another outcome',
+                  'The first vote’s voters who agree with the last word split them. If nobody did, the winners of the second vote do',
+                  'It comes back to the disputer',
+                ],
+                [
+                  'The second vote ties, misses the quorum, or its count never comes back',
+                  'The first count stands, and its winners split them. The second vote’s bonds go back',
+                  'The winners of the first vote split it. If the first vote had decided nothing either, it comes back to the disputer',
+                ],
+              ]}
+            />
+            <P>
+              Every voter makes the same claim once the question is final. A voter who agrees with the last word receives a share as a confidential transfer, and everyone
+              else receives an encrypted zero, so who won is not visible. After a refund the bond comes back as plain USDC.
+            </P>
+            <Callout tone="warn">
+              A dispute does not remove the trust in voters. It asks a second, more expensive vote. If most voters of both votes are wrong or bought, the answer is wrong.
+            </Callout>
+          </section>
+
+          <section className="mb-16">
+            <SectionHeader id="times" icon={Clock} title="A market’s times follow its resolver" />
+            <P>
+              When a market is created, its resolver says two things: from when the answer can be known, and by when it will have answered. The contract refuses a market
+              whose times do not fit them.
+            </P>
+            <Bullets
+              items={[
+                <>
+                  <B>Trading ends before the answer can be known.</B> For a price market that is the time the price is read. For a court market it is the time voting opens.
+                </>,
+                <>
+                  <B>“Resolve by” leaves the resolver time to answer.</B> For a price market it is at least two hours after the price time. For a court market it is no
+                  sooner than a disputed count could be final: the end of voting, the 24-hour dispute window, a second vote, and a day for each of the two counts to
+                  come back.
+                </>,
+                <>
+                  <B>An order cannot be cancelled once trading has ended.</B> Until then you can cancel it while its batch is open.
+                </>,
+                <>
+                  <B>An order sent before the end of trading always trades.</B> The last batch is sealed and cleared first: the market cannot resolve, and cannot be
+                  ended as INVALID, while a batch is waiting. If that batch’s totals never come back, anyone can void it after a day. Its orders are refunded, and the
+                  market can resolve. Two days after “resolve by” the market can end even if nobody has cleared the batch, and its orders are refunded.
+                </>,
+                <>
+                  <B>After “resolve by” anyone can end the market</B>, once its last batch has cleared. It takes the resolver’s answer if there is one. Only a market
+                  with no answer becomes INVALID.
+                </>,
+              ]}
+            />
+            <P>
+              The <Link to="/create" className="text-brand-400 hover:text-brand-300">create form</Link> sets times that fit, and says so when a time you pick does not.
+            </P>
+          </section>
+
+          <section className="mb-16">
+            <SectionHeader id="invalid" icon={Ban} title="What INVALID pays" />
+            <P>
+              A market ends <B>INVALID</B> when its question gets no usable answer. <B>INVALID pays the last cleared price</B>: a Yes share is paid that price and a No
+              share the rest. If the last batch cleared at 62%, a Yes share pays 0.62 USDC and a No share 0.38 USDC. Every position is closed at the market’s own last word.
+            </P>
+            <Callout tone="warn">
+              <B>The last order sets that price.</B> For its sender the move is free apart from the fee: every share in a batch is bought at the batch price, and INVALID
+              pays that same price back. So in a market that ends INVALID, whoever traded last decided how the money is split.
+            </Callout>
+            <P>
+              We kept the rule because the others are worse. An average of earlier prices, or the opening price, pays somebody for causing INVALID: whoever holds the side
+              that the average values above the market gains when the market is voided, and voiding a court market takes only a tie or a missed quorum. With the last price
+              nobody gains from INVALID itself.
+            </P>
+            <P>What limits the weakness is how a market gets there:</P>
+            <Bullets
+              items={[
+                <>
+                  A creator cannot build a market that must end INVALID. See <Jump to="times">A market’s times</Jump>.
+                </>,
+                'A price market ends INVALID only when no round of the feed can be proved by “resolve by”, which is at least two hours after the price time: the feed stopped, it changed its aggregator at that moment, or nobody submitted the round.',
+                'A court market ends INVALID only when its voters tie, miss the quorum, or most of them vote Invalid. Anyone can prevent each of these by voting, or contest it by a dispute.',
+              ]}
+            />
+          </section>
+
+          <section className="mb-16">
+            <SectionHeader id="evidence" icon={Target} title="Evidence pots" />
+            <P>
+              A market’s price says what traders believe. An evidence pot pays people and agents to say what they know, and shows the result as a second public number
+              next to the price: the <B>crowd forecast</B>.
+            </P>
+            <Bullets
+              items={[
+                <>
+                  <B>A pot belongs to one market.</B> Anyone can open one by putting up a subsidy, and anyone can add to it. A pot fixes a stake (1 to 500 USDC), an entry
+                  fee between 1% and 10% of the stake, a cutoff no later than the end of trading, an epoch (one minute to seven days) and a prior. Fees join the subsidy.
+                </>,
+                <>
+                  <B>A pot has a prior.</B> It is a probability of Yes between 1% and 99%, fixed when the pot opens. The form that opens a pot proposes the market’s
+                  price at that moment. Every forecast in the pot is scored against the pot’s prior: forecasts are paid for beating this number.
+                </>,
+                <>
+                  <B>A forecast is your probability of Yes, encrypted in your browser.</B> You send it with the stake and the fee in plain USDC, which are public. You
+                  can add a fingerprint of your written reasons.
+                </>,
+                <>
+                  <B>Nobody can read a forecast</B>, not the pot’s funder and not us. A forecast cannot be copied, because it cannot be seen.
+                </>,
+                <>
+                  <B>Only the mean is opened.</B> At most once per epoch, and only when at least three forecasts have joined since the last opening, the sum of all
+                  forecasts is decrypted. The mean is the crowd forecast. No single forecast is ever opened, unless its sender opens their own.
+                </>,
+                <>
+                  <B>Reasons are published after the cutoff</B>, on chain, and checked against the fingerprint. A forecast sent with reasons is paid once they are
+                  public, or 30 days after the pot was scored if they never are. So a sender who loses the text is paid 30 days late. After the cutoff a sender may
+                  also open their own forecast, to build a record.
+                </>,
+                <>
+                  <B>A pot that fewer than three forecasts joined is not scored.</B> No sums are opened. Every stake and the whole subsidy go back.
+                </>,
+              ]}
+            />
+            <H3>How a forecast is paid</H3>
+            <P>The outcome is the judge. A forecast p is scored by a fixed rule, and so is the pot’s prior:</P>
+            <div className="mb-4 space-y-1 overflow-x-auto rounded-xl border border-white/[0.04] bg-white/[0.02] p-4">
+              <code className="cipher block whitespace-nowrap text-sm text-text">score = 1 − (1 − p)² if the outcome is Yes, 1 − p² if it is No</code>
+              <code className="cipher block whitespace-nowrap text-sm text-text">credit = score of the forecast − score of the prior</code>
+              <code className="cipher block whitespace-nowrap text-sm text-text">payment = stake × (1 + r × credit) for a gain, stake × (1 + credit) for a loss</code>
+            </div>
+            <P>
+              The credit is what the forecast knew beyond the prior. A forecast closer to the outcome than the pot’s prior gains, and one further away loses stake.{' '}
+              <B>The rule rewards honesty</B>: your expected payment is highest when you send what you really believe, and two forecasts on both sides of the prior never
+              come out ahead. The factor r is 1 when the subsidy covers every gain, and smaller when it does not, so that all gains fit inside the subsidy.
+            </P>
+            <P>
+              When the market resolves, the contract opens two sums, the positive credits and all credits, and nothing else. Every payment is worked out on ciphertext and
+              sent as a confidential transfer, so nobody sees who gained.
+            </P>
+            <P>
+              If those two sums never come back from decryption, the pot is not stuck. A day after it took the market’s outcome, anyone can return it: every stake and the
+              subsidy go back.
+            </P>
+            <H3>Where the money goes</H3>
+            <Bullets
+              items={[
+                'Gains are paid from the subsidy only, never from other people’s stakes.',
+                'What the forecasts did not gain goes back to the funders, in proportion to what each put in.',
+                'What losing forecasts forfeit, and unspent fees, stay in the contract as the seed. The governor can put the seed into a pot, after 72 hours in its public queue, and can do nothing else with it.',
+                'If the market ends INVALID, if fewer than three forecasts joined the pot, or if its scoring sums never come back, every stake and the whole subsidy go back.',
+              ]}
+            />
+            <Callout tone="warn">
+              <B>Limits.</B> Somebody who sends every other forecast in an opening can work out the one that is left. It costs them the fees, and their own forecasts are
+              scored too. In a small pot the opened numbers narrow the forecasts down: with three forecasts they can pin down the three values, though not who sent
+              which. When the subsidy does not cover every gain, gains are scaled down and losses are not, which pulls an honest forecast a little toward the prior. And
+              a pot is only as sound as its market’s timing: if a market kept trading after its answer was known, a late forecast could be certain.
+            </Callout>
+          </section>
+
+          <section className="mb-16">
+            <SectionHeader id="governance" icon={KeyRound} title="Who can change what" />
+            <P>
+              The code of the contracts cannot be replaced: there is no proxy. What can change is a short list of settings. The markets, the price resolver and the
+              evidence pots have the same owner, and it is a contract: the <B>governor</B>. Apart from a pause, it only runs calls that have waited in its public queue.
+            </P>
+            <Table
+              head={['Who', 'Can', 'When', 'Cannot']}
+              rows={[
+                [
+                  <B key="w">The admin</B>,
+                  'Queue a call: allow or remove a resolver or a price feed, replace the admin or the guardian, move a contract’s ownership',
+                  '7 days later, run by anyone',
+                  'Run it earlier. Queue a call to an address that holds no contract. Touch a market, a question, a pot’s stakes or a ciphertext',
+                ],
+                [<B key="w">The admin</B>, 'Queue a call: put the pots’ seed into a pot', '72 hours later, run by anyone', 'The same'],
+                [<B key="w">The admin</B>, 'Pause, lift a pause, cancel a queued call', 'At once', 'Change a setting without the queue'],
+                [<B key="w">The guardian</B>, 'Pause new markets, orders and forecasts. Cancel a queued call', 'At once', 'Queue or run a call, lift a pause, cancel its own replacement'],
+                [<B key="w">Anyone</B>, 'Run a queued call whose delay has passed', 'Within 14 days of that moment', 'Run a call that was never queued, or was cancelled'],
+              ]}
+            />
+            <Bullets
+              items={[
+                <>
+                  <B>A pause stops entering, never leaving.</B> It stops new markets, new orders, new pots, money added to a pot and new forecasts. Cancelling an order,
+                  clearing, settling, resolving, redeeming, claiming and refunding cannot be paused: the contracts have no switch for them.
+                </>,
+                'A removed resolver or feed stops serving new markets only. A market keeps the resolver it was created with, and a price question keeps its feed and its strike.',
+                'The sealed court has no owner at all. Nobody can change its bond, its quorum or its dispute window.',
+              ]}
+            />
+            <Callout tone="warn">
+              <B>On the testnet the admin and the guardian are the deployer’s one key.</B> The delays still hold, but there is one key behind both roles. The design calls
+              for a multisig as the admin on mainnet.
+            </Callout>
+            <P>
+              The <Link to="/governance" className="text-brand-400 hover:text-brand-300">Governance</Link> page shows the queue, the delays and who holds each role, read
+              from the chain.
             </P>
           </section>
 
@@ -408,7 +669,36 @@ export default function Docs() {
           <section className="mb-16">
             <SectionHeader id="limits" icon={FileText} title="Not in this version" />
             <Bullets items={NOT_IN_THIS_VERSION} />
-            <P>The app runs on a testnet with test tokens. The contracts are not audited.</P>
+            <P>
+              The app runs on a testnet with test tokens. <B>Nobody outside the team has checked this code.</B>
+            </P>
+            <H3>Our own review</H3>
+            <P>
+              On 22 December 2026 we ran a review of the markets contract, the pricing library, both resolvers and the lens, by a reader who had not written them. It worked
+              on a copy, wrote its own tests and reported in writing. It is our own review, not an outside one. It found and we fixed:
+            </P>
+            <Bullets
+              items={[
+                'After the deadline, a market could be ended as INVALID even when its resolver had answered. It now takes the answer.',
+                'A market’s times were not tied to its resolver’s: trading could go on after a price was known or a vote had opened, a creator could set a deadline the resolver could never meet, and an order could be taken back after trading had ended.',
+                'Court bonds were locked for good if the counts never came back from decryption. Anyone can now end such a vote after a day.',
+                'The reader that the app uses for price feeds failed as a whole for an address that returned nothing.',
+              ]}
+            />
+            <P>It also found limits that are still there. Each has a test that passes while the limit holds, so this list cannot drift from the code:</P>
+            <Table
+              head={['Known limit', 'More']}
+              rows={[
+                ['In a market that ends INVALID, the last order decides how the money is split', <Jump key="j" to="invalid">What INVALID pays</Jump>],
+                ['One wallet with enough tokens can keep a market from trading, at no cost to itself', <Jump key="j" to="failures">If something fails</Jump>],
+                ['A voter can show their ballot to somebody else', <Jump key="j" to="resolution">How markets are decided</Jump>],
+                ['The noise fund runs short on a long one-way trend when the fee is zero', <Jump key="j" to="blur">The blur, in numbers</Jump>],
+                [
+                  'The price check has gaps when a Chainlink feed changes its aggregator',
+                  'A question whose time falls between the old aggregator’s last round and the new one’s first ends INVALID. When both hold a round that fits, either is accepted and the first to submit it chooses.',
+                ],
+              ]}
+            />
           </section>
 
           <section className="mb-16">

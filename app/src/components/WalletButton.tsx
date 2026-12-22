@@ -3,7 +3,7 @@
 // wallet it is, the balances, test gas when it has none, the network switch when it is on the wrong one.
 // The address is shown as it is: on this chain every order names the wallet that sent it.
 import { motion } from 'framer-motion'
-import { AlertTriangle, ChevronDown, ExternalLink, Flame, Fuel, KeyRound, Loader2, LogOut, Wallet as WalletIcon } from 'lucide-react'
+import { AlertTriangle, ChevronDown, Download, ExternalLink, Flame, Fuel, KeyRound, Loader2, LogOut, Trash2, Wallet as WalletIcon } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { api, LOW_GAS, type Wallet } from '@/lib/api'
@@ -14,6 +14,7 @@ import { resetReveals } from '@/lib/reveal'
 import { useAction } from '@/lib/useAction'
 import { hasWalletChoice, setWalletChooser, useWalletChooser } from '@/lib/wallet-ui'
 import { AccountAvatar } from './AccountAvatar'
+import { ExportKeyDialog, ForgetKeyDialog } from './BurnerKeyDialogs'
 import { SealedValue } from './SealedValue'
 import { CopyButton } from './ui/Address'
 
@@ -139,6 +140,7 @@ export function WalletButton({ className }: { className?: string }) {
   const balances = api.useBalances()
   const [open, setOpen] = useState(false)
   const [connecting, setConnecting] = useState(false)
+  const [keyDialog, setKeyDialog] = useState<'export' | 'forget' | null>(null)
   const choosing = useWalletChooser()
   const choice = hasWalletChoice(wallet)
 
@@ -311,6 +313,37 @@ export function WalletButton({ className }: { className?: string }) {
                 View on the explorer
               </a>
             )}
+            {/* a burner wallet's key is kept in this browser: its owner can copy it out, or delete it */}
+            {wallet.exportKey && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false)
+                  setKeyDialog('export')
+                }}
+                className={cn(item, 'w-full')}
+                data-testid="export-key"
+              >
+                <Download className="h-4 w-4" />
+                Export this wallet’s key
+              </button>
+            )}
+            {wallet.forgetKey && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false)
+                  setKeyDialog('forget')
+                }}
+                className={cn(item, 'w-full')}
+                data-testid="delete-key"
+              >
+                <Trash2 className="h-4 w-4" />
+                Delete this wallet from this browser
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"
@@ -328,6 +361,8 @@ export function WalletButton({ className }: { className?: string }) {
           </div>
         </Panel>
       )}
+      <ExportKeyDialog wallet={wallet} open={keyDialog === 'export'} onOpenChange={(o) => !o && setKeyDialog(null)} />
+      <ForgetKeyDialog wallet={wallet} open={keyDialog === 'forget'} onOpenChange={(o) => !o && setKeyDialog(null)} />
     </div>
   )
 }

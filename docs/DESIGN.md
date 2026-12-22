@@ -126,9 +126,18 @@ A market names its resolver when it is created:
 **A market's times follow its resolver.** When a market is created, its resolver says from when the answer can be
 known and by when it will have answered. The contract refuses a market that trades past the first (after the price
 is read, or after voting opens) or that gives up before the second (sooner than two hours after the price time, or
-sooner than a disputed count could be final). An order cannot be taken back once trading has ended; its last batch
-still clears. After `resolveBy` anyone can end the market: it takes the resolver's answer if there is one, and only a
-market with no answer becomes INVALID.
+sooner than a disputed count could be final, with a day for each of the two counts: as long as the court itself
+waits before a count is given up). After `resolveBy` anyone can end the market: it takes the resolver's answer if
+there is one, and only a market with no answer becomes INVALID.
+
+**An order sent before the end of trading always trades.** It cannot be taken back once trading has ended, and the
+market cannot end before its last batch has cleared: `resolve` and `cancelUnresolved` refuse while the open batch
+holds orders or a sealed batch waits for its totals. Anyone can seal and clear them. Without this, whoever saw the
+answer first could end the market and have a losing order of the last batch handed back
+(`test_fixed_F2_market_…`). A batch whose totals never come is refunded after a day, by anyone. And so that an exit
+never depends on a call that might fail, two days after `resolveBy` the market ends whatever is still pending, and
+that is refunded (`test_theEnd_isNotHeldUpForGood_…`); until then anyone, the losing order's counterparties
+included, can seal and clear it.
 
 **INVALID pays the last cleared price**: YES holders the price, NO holders the rest. Every position is closed at
 the market's own last word. The weakness is that the last order sets that price, and for its sender the move is free
@@ -141,8 +150,13 @@ voided, and voiding a court market takes only a tie or a missed quorum. With the
 itself. What limits the weakness is how a market gets there: a creator can no longer build a market that must end
 INVALID (the times rule above). A price market ends INVALID only when no round can be proved by `resolveBy`, which
 is at least two hours after the price time: the feed stopped, its aggregator changed at that moment, or nobody
-submitted the round. A court market ends INVALID only when its voters tie, miss the quorum or vote INVALID, each of
-which anyone can prevent by voting or contest by a dispute.
+submitted the round (the answer was in the feed and is lost: `test_known_F4_chainlink_…`; the keeper submits it, and
+so can anyone). A court market ends INVALID only when its voters tie, miss the quorum or vote INVALID, each of
+which anyone can prevent by voting or contest by a dispute, or when nobody asks for a count for more than two days
+in all (`test_known_F4_court_…`; asking is one public call).
+
+`ANSWER_GRACE`, the two hours a price market waits, fits a feed that reports at least hourly. A slower feed must not
+be put on the allowlist without a longer grace.
 
 **A price question waits for the feed.** "The round that was live at `T`" can only be proved once the feed has
 reported again after `T`. Chainlink's feeds on BSC testnet report every 30 seconds to 60 minutes (measured
@@ -163,31 +177,51 @@ A market's price says what traders believe. A pot pays people and agents to say 
 result as a second public number next to the price: the crowd forecast.
 
 - **A pot** belongs to one market. Anyone opens one with a subsidy; anyone can add to it. It fixes a stake, an entry
-  fee of at most a tenth of the stake (it joins the subsidy), a cutoff no later than the end of trading, and an epoch.
+  fee between a hundredth and a tenth of the stake (it joins the subsidy), a cutoff no later than the end of trading,
+  an epoch, and a **prior**: the probability of YES that every forecast in the pot is scored against, between 1% and
+  99%. The app proposes the market's price at that moment; the opener may name another.
 - **An item** is a forecast (the probability of YES, in basis points, encrypted), the stake and fee in plain USDC, and
-  the hash of the sender's written reasons. The contract notes the market's price at that moment: the item's baseline.
+  the hash of the sender's written reasons.
 - **Nobody can read a forecast**, the pot's funder and us included. That replaces a judge's "duplicate" verdict: a
   forecast cannot be copied because it cannot be seen. Only the sum of all forecasts is opened, once an epoch, and only
   when three forecasts have joined that no earlier sum held. The mean is the crowd forecast.
 - **The outcome is the judge.** With `Q(p, YES) = 1 − (1 − p)²` and `Q(p, NO) = 1 − p²`, an item's credit is
-  `Q(forecast) − Q(baseline)`: what it knew beyond the price. It is paid `stake × (1 + r × credit)` when the credit is
+  `Q(forecast) − Q(prior)`: what it knew beyond the prior. It is paid `stake × (1 + r × credit)` when the credit is
   positive and `stake × (1 + credit)` when it is negative, computed on ciphertext and sent as a confidential transfer,
   so nobody sees who gained. `r = min(1, subsidy / (stake × sum of positive credits))` keeps all gains inside the
-  subsidy. The rule is proper: an honest forecast has the highest expected payment, and two forecasts on both sides of
-  the price never come out ahead (`testFuzz_forecastingBothSides_neverComesOutAhead`).
+  subsidy. The rule is proper: an honest forecast has the highest expected payment. And because every item in a pot
+  has the same prior, no set of forecasts comes out ahead whatever the answer is: at the prior's own odds every
+  forecast loses on average, so one that gains on one answer loses on the other
+  (`testFuzz_noPairOfForecasts_comesOutAheadWhateverWins`). A gain can still be larger than the loss it risks: with a
+  prior of 95%, a forecast of 50% risks 0.25 of a stake to win 0.65. That is a bet against the prior.
 - **Two sums decide everything.** When the market resolves, the contract opens the sum of the positive credits and the
   sum of all credits for the outcome, with KMS signatures it checks, and from them the public multipliers every claim
-  uses. No single forecast is opened.
+  uses. No single forecast is opened. A pot that fewer than three items joined is not scored at all: nothing is
+  opened, and every stake and the whole subsidy go back, because a sum over one or two items would give them away.
+  If the two sums never come back from the KMS, anyone ends the pot the same way after a day.
 - **Reasons are published on chain** after the cutoff, in a transaction that is checked against the hash. An item
-  with reasons is paid only once they are public. A sender may also open their own forecast, to build a record.
+  with reasons is paid once they are public, or thirty days after the pot was scored if they never are: a text that
+  was lost, or is longer than 8,000 bytes, cannot be published, and that delays the payment without locking it. A
+  sender may also open their own forecast, to build a record.
 - **Where the money goes.** Gains come from the subsidy only. What the items did not gain goes back to the funders in
   proportion. What losing items forfeit, and unspent fees, stay in the contract as the seed: the owner can put it into
-  a pot and nothing else. An INVALID market returns every stake and the whole subsidy.
+  a pot and nothing else. An INVALID market, like a pot that is not scored, returns every stake and the whole subsidy.
 
-Limits, stated: a party that sends every other forecast in an opening can work out the remaining one (it costs them
-the fees, and their own forecasts are scored too); when the subsidy is oversubscribed gains are scaled down and
-losses are not, which pulls an honest forecast a little toward the price; a pot is only as sound as its market's
-timing, because a market that keeps trading after its answer is known lets a late forecast be certain.
+**Why a prior, and not the market's price when the item is sent.** The first version scored each item against the
+market's last price at that moment: "what it knew beyond the price". One order sets that price, and for a market's
+creator moving it is free, because what the order loses the creator's own pool gains. Two forecasts of 50%, one sent
+after pushing the price to 10% and one after pushing it to 90%, gained about 28% of a stake and lost about 12%
+whatever the answer was, out of the funder's subsidy. Our second review found it (`test_fixed_F1_pots_…` runs the
+same trades against the fixed contract). A prior that is fixed when the pot opens cannot be moved. What it costs: a
+forecast that only repeats what the market has learned since the pot opened is paid as if it were news. A pot's
+cutoff bounds how old its prior can get, and a funder who wants the newer price opens a new pot.
+
+Limits, stated. A party that sends every other forecast in an opening can work out the remaining one. It costs them
+a fee per item, at least 1% of the stake, and nothing more if they forecast the prior itself
+(`test_known_F7_pots_…`). In a pot of three the opened numbers narrow the three forecasts down for everybody, though
+not who sent which. When the subsidy is oversubscribed gains are scaled down and losses are not, which pulls an
+honest forecast a little toward the prior. A pot is only as sound as its market's timing, because a market that keeps
+trading after its answer is known lets a late forecast be certain.
 
 Measured encrypted compute: sending an item 3.1 million units, a claim 3.2 million, against a limit of 20 million a
 transaction.
@@ -203,6 +237,10 @@ transaction.
 | Fill and payout amounts | Sealed | Sealed | The trader |
 | A court vote | Sealed | Sealed | The voter, and anyone the voter chooses to show it to |
 | Court tally | Sealed until voting ends | Public | Everyone |
+| A forecast in a pot | Sealed | Sealed, unless its sender opens it after the cutoff | The sender |
+| The sum of a pot's forecasts | Sealed until three new forecasts have joined | Public, once an epoch | Everyone |
+| A pot's two score sums | Sealed | Public when the market has resolved and the pot has three items or more | Everyone |
+| What an item was paid | Sealed | Sealed | The sender |
 
 **Public by design:** the wallet that sent an order, when and to which market; the number of traders in a batch;
 prices, reserves and the fee; a market's liquidity and noise fund (plain USDC); deposits to and withdrawals from
@@ -218,15 +256,18 @@ It has no function that acts on its own judgment; it only runs calls that waited
 
 | Who | Can | When | Cannot |
 |---|---|---|---|
-| The admin (a multisig on mainnet) | Queue a call: allow or remove a feed, put the pots' seed into a pot | 72 hours later, by anyone | Run it earlier; touch a market, a question, a pot's stakes or a ciphertext |
-| The admin | Queue: allow or remove a resolver, replace the admin or the guardian, move a contract's ownership | 7 days later | The same |
+| The admin (a multisig on mainnet) | Queue a call: put the pots' seed into a pot | 72 hours later, by anyone | Run it earlier; touch a market, a question, a pot's stakes or a ciphertext |
+| The admin | Queue: allow or remove a resolver or a price feed, replace the admin or the guardian, move a contract's ownership | 7 days later | The same |
 | The admin | Lift a pause | At once | — |
 | The guardian | Pause new markets, orders and forecasts; cancel a queued call | At once | Queue or run a call, lift a pause, cancel its own replacement |
 | Anyone | Run a queued call whose delay has passed, within 14 days | — | — |
 
 A removed resolver or feed stops serving new markets only: a market keeps the resolver it was created with, and a
-price question keeps its feed and strike (`test_removingAResolver_doesNotTouchALiveMarket`). The sealed court has no
-owner at all.
+price question keeps its feed and strike (`test_removingAResolver_doesNotTouchALiveMarket`). A feed waits as long as
+a resolver because it decides as much: whoever writes an allowed feed writes the answer of every new price market
+that names it. The governor refuses to queue a call to an address without code (a mistyped target would "succeed"
+and change nothing), and a queued call that nobody ran within its 14 days gives its place back. The sealed court has
+no owner at all.
 
 ## If something stops
 
@@ -238,11 +279,13 @@ owner at all.
 | Somebody sends an order large enough to do that on purpose | The batch is refunded, and they can repeat it at no cost: sizes are sealed, so the contract cannot charge the order that caused it. It takes about 500 times the pool's liquidity in one batch. Nobody loses money; that market stops trading while it lasts; resolution, redemption and withdrawals go on. Not solved |
 | One order buys both sides for more than the market's size limit can take again (about 18 billion USDC a side) | It clears, and later batches in that market are refunded as too large. The sender pays the fee on all of it. Resolution and payouts go on. Not solved |
 | The noise fund cannot pay for its order | Only zeros and the flag are opened; the batch is refunded; anyone can top the fund up |
-| The market ends with orders not yet cleared | They are refunded |
+| The answer is in before the last batch has cleared | The market waits. Anyone seals and clears the batch, and its orders trade; then the market ends. A batch whose totals never come is refunded after a day, and the market ends then. Two days after `resolveBy` the market ends whatever is pending, and refunds it |
 | Resolver never answers, or stops answering | After `resolveBy` anyone ends the market as INVALID. A resolver that reverts or returns nonsense counts as not answering |
 | Resolver answered and nobody told the market | After `resolveBy` the same call takes the answer; before it, `resolve` does |
 | A court's count is wrong | Anyone disputes it within a day; a second vote has the last word |
 | A court's count never comes back from the KMS | After a day anyone ends the vote as undecided; bonds and reward go back |
+| A pot's score sums never come back from the KMS | After a day anyone ends the pot unscored; every stake and the whole subsidy go back |
+| An item's reasons were lost, or are too long to publish | The item is paid thirty days after its pot was scored |
 | Our keeper is down | Every step is permissionless and the app has the button |
 
 ## Parts
@@ -264,14 +307,16 @@ A market keeps two public counters, `volume` (collateral that bought shares in c
 
 ## Review
 
-Not an external audit: nobody outside the team has checked this code. On 22 December 2026 we ran our own review of
-the markets contract, the pricing library, both resolvers and the lens, by a reader who had not written them. It
-worked on a copy, wrote its own tests, and reported in writing. Its tests are in `contracts/test/Review.t.sol`.
+Not an external audit: nobody outside the team has checked this code. On 22 December 2026 we ran our own review in
+two passes, each by a reader who had not written the code. Each worked on a copy, wrote its own tests and reported in
+writing. Their tests are in `contracts/test/Review.t.sol` and `contracts/test/Review2.t.sol`.
+
+### First pass: the markets contract, the pricing library, both resolvers, the lens
 
 **Found correct.** No path makes the markets contract pay out more than it holds or strand more than rounding dust
 (a few hundred millionths of a USDC after 200 batches), and every rounding goes against the pool or the fill; calls
 out of order revert or do nothing; fills and payouts are readable only by who is paid; a broken resolver cannot lock
-a market (`test_C…`, 25 tests and two fuzz tests).
+a market (`test_C…`).
 
 **Found and fixed.**
 
@@ -284,8 +329,37 @@ a market (`test_C…`, 25 tests and two fuzz tests).
   a day.
 - The lens's feed reader failed as a whole for an address that returned nothing.
 
-**Found and still there.** Each has a test named `test_known_F…` that passes while the limit holds, so this list
-cannot drift from the code.
+The same pass measured the encrypted-compute cost of the heaviest calls: settling four orders that use all four
+amounts costs 17.3M of the 20M a transaction may spend (a fifth makes it revert, so the keeper settles four at a
+time), and the deepest chain of dependent operations is 2.6M of the 5M allowed.
+
+### Second pass: the evidence pots, the governor, the court's dispute round, the new time rules
+
+**Found correct.** A queued call runs once, inside its window, without value and not by reentering; ownership moves in
+two steps and cannot be lost by `accept`; every pot ends and the contract keeps only the seed and dust; the running
+score sums and what an item was paid are readable by nobody else; every first result of a court vote combined with
+every second result (39 combinations) pays what is promised.
+
+**Found and fixed.** Each has a test named `test_fixed_F…` that repeats the finding against the fixed contract.
+
+- **A pot's subsidy could be taken without knowing anything.** An item was scored against the market's price when it
+  was sent, and one order sets that price. A pot now has one prior, fixed when it opens. This was the most serious
+  finding of both passes.
+- **A losing order of the last batch could be taken back** by ending the market before the batch cleared. The market
+  now waits for its last batch.
+- A pot whose score sums never came back from the KMS stayed locked. Anyone can now end it after a day.
+- A market gave a court an hour for each count, while the court gives itself a day. It now waits a day for each.
+- The two score sums of a pot with one or two items gave their forecasts away. Such a pot is no longer scored.
+- An item whose reasons could never be published was locked. It is now paid after thirty days.
+- A pot could have no entry fee, which made reading somebody else's forecast free. The fee is now at least 1%.
+- The feed list waited 72 hours and the resolver list 7 days, although both decide markets. Both now wait 7 days.
+- An expired call blocked its own place in the queue, and a call to an address without code counted as run.
+
+Not covered by either pass: the timing of the real KMS on a live network, and pots with very many items.
+
+### Found and still there
+
+Each has a test named `test_known_F…` that passes while the limit holds, so this list cannot drift from the code.
 
 | Limit | Where it is described |
 |---|---|
@@ -294,10 +368,8 @@ cannot drift from the code.
 | A voter can show their ballot to somebody else | "Sealed court", above |
 | The noise fund runs short on a long one-way trend when the fee is zero | "The noise fund" |
 | The price check has gaps when a feed changes its aggregator | "Around a change of aggregator", above |
-
-The same review measured the encrypted-compute cost of the heaviest calls: settling four orders that use all four
-amounts costs 17.3M of the 20M a transaction may spend (a fifth makes it revert, so the keeper settles four at a
-time), and the deepest chain of dependent operations is 2.6M of the 5M allowed.
+| An answer nobody submits, or a count nobody asks for, is lost at the market's deadline | "INVALID pays the last cleared price", above |
+| Whoever pays for every other item of an opening can work out the one that is left | "Evidence pots", limits |
 
 ## Not in this version
 
