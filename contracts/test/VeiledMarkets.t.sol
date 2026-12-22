@@ -503,7 +503,37 @@ contract VeiledMarketsTest is Base {
         assertEq(_cash(alice.addr), aliceCash + aliceYes);
     }
 
-    function test_resolve_refundsOrdersThatDidNotClear() public {
+    function test_theEnd_waitsForBatchesOnTheirWay_thenTheirOrdersHaveTraded() public {
+        uint256 id = _newMarket();
+        _order(alice, id, 100 * ONE, 0, 0, 0);
+        uint32 sealedId = _seal(id);
+        _order(bob, id, 0, 40 * ONE, 0, 0);
+        uint64 aliceCash = _cash(alice.addr);
+        uint64 bobCash = _cash(bob.addr);
+
+        // the answer is in: NO. A batch waits for its totals and another holds an order, so the market does not end
+        resolver.set(markets.getMarket(id).questionId, 2);
+        vm.expectRevert(VeiledMarkets.BatchPending.selector);
+        markets.resolve(id);
+        _clear(id, sealedId);
+        vm.expectRevert(VeiledMarkets.BatchPending.selector);
+        markets.resolve(id);
+        uint32 last = _seal(id); // anyone
+        vm.expectRevert(VeiledMarkets.BatchPending.selector);
+        markets.resolve(id);
+        _clear(id, last);
+        markets.resolve(id);
+        assertEq(uint8(markets.getBatch(id, sealedId).state), uint8(VeiledMarkets.BatchState.Cleared));
+        assertEq(uint8(markets.getBatch(id, last).state), uint8(VeiledMarkets.BatchState.Cleared));
+
+        // alice bought YES and is not handed her order back; bob bought NO and is paid one a share
+        markets.redeem(id, alice.addr);
+        markets.redeem(id, bob.addr);
+        assertEq(_cash(alice.addr), aliceCash, "the losing order traded");
+        assertGt(_cash(bob.addr), bobCash + 40 * ONE, "and so did the winning one");
+    }
+
+    function test_theEnd_isNotHeldUpForGood_twoDaysAfterTheDeadlineWhatIsPendingIsRefunded() public {
         uint256 id = _newMarket();
         _order(alice, id, 100 * ONE, 0, 0, 0);
         uint32 sealedId = _seal(id);
@@ -511,7 +541,18 @@ contract VeiledMarketsTest is Base {
         uint64 aliceCash = _cash(alice.addr);
         uint64 bobCash = _cash(bob.addr);
 
-        _resolve(id, 2);
+        // nobody clears and nobody seals, for as long as the market's deadline and two days more
+        uint64 resolveBy = markets.getMarket(id).resolveBy;
+        vm.warp(resolveBy + 1);
+        vm.expectRevert(VeiledMarkets.BatchPending.selector);
+        markets.cancelUnresolved(id);
+        vm.warp(resolveBy + 2 days);
+        resolver.set(markets.getMarket(id).questionId, 2);
+        vm.expectRevert(VeiledMarkets.BatchPending.selector);
+        markets.resolve(id);
+
+        vm.warp(resolveBy + 2 days + 1);
+        markets.resolve(id);
         assertEq(uint8(markets.getBatch(id, sealedId).state), uint8(VeiledMarkets.BatchState.Voided));
         assertEq(uint8(markets.getBatch(id, sealedId + 1).state), uint8(VeiledMarkets.BatchState.Voided));
         markets.redeem(id, alice.addr);
@@ -719,7 +760,8 @@ contract VeiledMarketsTest is Base {
         markets.cancelOrder(id);
         _assertWithinBudget("cancelOrder");
 
-        vm.warp(markets.getMarket(id).resolveBy + 1);
+        // a batch is still sealed: the market ends with it only two days after its deadline, and refunds it
+        vm.warp(markets.getMarket(id).resolveBy + 2 days + 1);
         markets.cancelUnresolved(id);
         resetHCU();
         markets.redeem(id, alice.addr);

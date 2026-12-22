@@ -37,8 +37,6 @@ contract SealedCourt is IResolver, ZamaBscConfig, ReentrancyGuardTransient {
     /// @notice When the counts of a sealed tally have not been posted for this long, anyone can end the vote as
     ///         undecided, so that bonds are never locked behind a decryption that does not come.
     uint64 public constant STALE_AFTER = 1 days;
-    /// @notice The time a count is given to be posted, in what a market is told to wait for.
-    uint64 public constant COUNT_GRACE = 1 hours;
 
     // Where a dispute bond ends up.
     uint8 internal constant BOND_HELD = 0;
@@ -132,7 +130,9 @@ contract SealedCourt is IResolver, ZamaBscConfig, ReentrancyGuardTransient {
     /// @return id the question's id
     /// @return decidedFrom when voting opens: a market must stop trading by then
     /// @return answersBy when the answer is final at the latest if the count is disputed at the last moment: the
-    ///         dispute window, a second vote, and an hour for each of the two counts to be posted
+    ///         dispute window, a second vote, and for each of the two counts the day after which a count that has
+    ///         not come is given up (`STALE_AFTER`). A market that waited less could be cancelled while the court
+    ///         was still on its way to an answer.
     function open(bytes calldata data) external returns (bytes32 id, uint64 decidedFrom, uint64 answersBy) {
         (uint64 opens, uint64 closes) = abi.decode(data, (uint64, uint64));
         if (opens < block.timestamp || closes <= opens) revert BadParams();
@@ -142,7 +142,7 @@ contract SealedCourt is IResolver, ZamaBscConfig, ReentrancyGuardTransient {
         q.closes = closes;
         q.bond = bond;
         emit QuestionOpened(id, opens, closes);
-        return (id, opens, closes + disputeWindow + _secondLength(opens, closes) + 2 * COUNT_GRACE);
+        return (id, opens, closes + disputeWindow + _secondLength(opens, closes) + 2 * STALE_AFTER);
     }
 
     /// @notice Adds plain USDC to the pot that winning voters split.

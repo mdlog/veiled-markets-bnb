@@ -171,6 +171,14 @@ abstract contract Base is TestFhevm {
         markets.clearBatch(id, buyYes, buyNo, net, empty, proof);
     }
 
+    /// @dev Brings a market to where it can end. A market does not end while a batch is on its way, so the sealed
+    ///      batch is cleared, and the open one is sealed and cleared if it holds orders.
+    function _drain(uint256 id) internal {
+        uint32 open = markets.getMarket(id).batch;
+        if (open > 1 && markets.getBatch(id, open - 1).state == VeiledMarkets.BatchState.Sealed) _clear(id, open - 1);
+        if (markets.getBatch(id, open).orders > 0) _clear(id, _seal(id));
+    }
+
     /// @dev Seals and clears the open batch, then settles the given traders.
     function _run(uint256 id) internal returns (uint32 bId) {
         bId = _seal(id);

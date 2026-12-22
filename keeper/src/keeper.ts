@@ -1,6 +1,6 @@
 // The keeper does the steps anyone may do, so that traders do not have to: seal a batch when it is old enough, fetch
 // the three decrypted totals and clear it, fill the orders, settle price questions from Chainlink, count court votes,
-// resolve markets and pay everybody. It holds no special rights: every call here is open to any account.
+// resolve markets (once their last batch has cleared) and pay everybody. It holds no special rights: every call here is open to any account.
 import type { Address, Hex } from 'viem'
 import { chainNow, log, mined, ZERO_HANDLE, type Ctx } from './chain.js'
 import { tickPots } from './pots.js'
@@ -127,8 +127,19 @@ async function tryResolve(ctx: Ctx, id: bigint, resolver: Address, question: Hex
     functionName: 'resultOf',
     args: [question],
   })
-  if (done) return void (await mined(ctx, `resolve market ${id}`, ctx.markets.write.resolve([id])))
-  if (now > resolveBy) await mined(ctx, `cancel unresolved market ${id}`, ctx.markets.write.cancelUnresolved([id]))
+  if (!done && now <= resolveBy) return
+  // A market cannot end while a batch is on its way: orders sent before the end of trading always trade.
+  if (await batchPending(ctx, id)) return
+  if (done) await mined(ctx, `resolve market ${id}`, ctx.markets.write.resolve([id]))
+  else await mined(ctx, `cancel unresolved market ${id}`, ctx.markets.write.cancelUnresolved([id]))
+}
+
+/** The open batch holds orders, or the last sealed one still waits for its totals. Steps 1 and 3 of the next ticks
+ *  seal and clear them (or refund a batch whose totals never come, after a day). */
+async function batchPending(ctx: Ctx, id: bigint): Promise<boolean> {
+  const k = await ctx.markets.read.getMarket([id])
+  if ((await ctx.markets.read.getBatch([id, k.batch])).orders > 0) return true
+  return k.batch > 1 && (await ctx.markets.read.getBatch([id, k.batch - 1])).state === SEALED
 }
 
 /** Finds the feed round that was the latest at the question's time and submits it. */

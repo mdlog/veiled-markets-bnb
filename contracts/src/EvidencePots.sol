@@ -17,11 +17,13 @@ import {VeiledMarkets} from "./VeiledMarkets.sol";
 ///         - Nobody can read a forecast, so nobody can copy one. Only the sum of the forecasts is opened, at least
 ///           three new ones at a time: a public crowd forecast next to the market's price.
 ///         - When the market resolves, each item is paid by a quadratic scoring rule, on ciphertext, against the
-///           market's price at the moment the item was sent:
-///               Q(p, YES) = 1 - (1 - p)^2,  Q(p, NO) = 1 - p^2,  credit = Q(forecast) - Q(price then)
+///           pot's prior: a probability its opener names, the same for every item.
+///               Q(p, YES) = 1 - (1 - p)^2,  Q(p, NO) = 1 - p^2,  credit = Q(forecast) - Q(prior)
 ///               paid = stake * (1 + r * credit) when the credit is positive, stake * (1 + credit) otherwise
 ///           r = min(1, subsidy / (stake * sum of positive credits)) keeps all gains within the pot's subsidy.
-///           An honest forecast has the highest expected payment; two forecasts on both sides net a loss.
+///           An honest forecast has the highest expected payment, and because every item has the same prior no
+///           set of forecasts gains whatever the answer is. (Scoring against the market's price at the moment an
+///           item is sent does not have that property: whoever can move the price takes the subsidy.)
 ///         - The reasons are published in a transaction after the cutoff and checked against their hash. An item
 ///           with reasons is paid only once they are public.
 ///         - Gains come from the subsidy only. What losing items forfeit never goes to a funder or an operator: it
@@ -39,13 +41,22 @@ contract EvidencePots is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient {
     uint32 public constant SCALE = 1e8;
     uint64 public constant MIN_STAKE = 1e6;
     uint64 public constant MAX_STAKE = 500e6;
-    /// @notice The entry fee is at most a tenth of the stake. It is added to the pot's subsidy.
+    /// @notice The entry fee is between a hundredth and a tenth of the stake. It is added to the pot's subsidy, and
+    ///         it is what it costs to add items of one's own in order to learn somebody else's forecast from a sum.
+    uint64 public constant MIN_FEE_DIVISOR = 100;
     uint64 public constant MAX_FEE_DIVISOR = 10;
+    /// @notice A pot's prior is between 1% and 99%.
+    uint16 public constant MIN_PRIOR = 100;
+    uint16 public constant MAX_PRIOR = 9900;
     uint32 public constant MIN_EPOCH = 1 minutes;
     uint32 public constant MAX_EPOCH = 7 days;
     /// @notice How many new forecasts a sum must hold before it is opened.
     uint32 public constant MIN_CROWD = 3;
     uint256 public constant MAX_REASONS = 8000;
+    /// @notice Sums that were not opened this long after they were sealed are given up.
+    uint64 public constant STALE_AFTER = 1 days;
+    /// @notice An item whose reasons were never published is paid this long after its pot was scored.
+    uint64 public constant REASONS_GRACE = 30 days;
 
     struct Pot {
         uint256 market;
@@ -73,11 +84,13 @@ contract EvidencePots is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient {
         uint64 gainMul; // an item gains credit * gainMul / 2^32
         uint64 lossMul; // an item loses credit * lossMul / 2^32
         uint64 gains; // the most the items can still gain, all together
+        uint16 prior; // what every item is scored against: a probability of YES in basis points
+        uint64 scoresSealedAt;
+        uint64 scoredAt;
     }
 
     struct Item {
         address sender;
-        uint16 baseline; // the market's YES price when the item was sent, in basis points
         uint64 committedAt;
         bytes32 reasonsHash;
         bool reasonsPublished;
@@ -90,9 +103,9 @@ contract EvidencePots is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient {
     /// @dev Running encrypted sums over a pot's items.
     struct Sums {
         euint64 forecast; // of the forecasts
-        euint64 yesUp; // of |credit if YES| over items above their baseline: the positive credits if YES
+        euint64 yesUp; // of |credit if YES| over items above the prior: the positive credits if YES
         euint64 yesAll; // of |credit if YES| over all items
-        euint64 noUp; // of |credit if NO| over items above their baseline: the negative credits if NO
+        euint64 noUp; // of |credit if NO| over items above the prior: the negative credits if NO
         euint64 noAll; // of |credit if NO| over all items
     }
 
@@ -117,13 +130,12 @@ contract EvidencePots is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient {
         uint64 stake,
         uint64 fee,
         uint64 cutoff,
-        uint32 epoch
+        uint32 epoch,
+        uint16 prior
     );
     event PotFunded(uint256 indexed potId, address indexed funder, uint64 amount);
     event PotSeeded(uint256 indexed potId, uint64 amount);
-    event Committed(
-        uint256 indexed potId, uint32 indexed index, address indexed sender, uint16 baseline, bytes32 reasonsHash
-    );
+    event Committed(uint256 indexed potId, uint32 indexed index, address indexed sender, bytes32 reasonsHash);
     event ForecastSealed(uint256 indexed potId, bytes32 sumHandle, uint32 items);
     event ForecastOpened(uint256 indexed potId, uint32 items, uint16 forecast);
     event ReasonsPublished(uint256 indexed potId, uint32 indexed index, string text);
@@ -167,7 +179,7 @@ contract EvidencePots is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient {
 
     /// @notice Opens a pot on a running market. The caller pays `subsidy` of plain USDC. Anyone may open one, and a
     ///         market may have several.
-    function open(uint256 market, uint64 stake, uint64 fee, uint64 cutoff, uint32 epoch, uint64 subsidy)
+    function open(uint256 market, uint64 stake, uint64 fee, uint64 cutoff, uint32 epoch, uint16 prior, uint64 subsidy)
         external
         nonReentrant
         whenNotPaused
@@ -176,8 +188,9 @@ contract EvidencePots is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient {
         VeiledMarkets.Market memory k = markets.getMarket(market);
         if (
             k.createdAt == 0 || k.outcome != 0 || cutoff <= block.timestamp || cutoff > k.tradingEnds
-                || stake < MIN_STAKE || stake > MAX_STAKE || fee > stake / MAX_FEE_DIVISOR || epoch < MIN_EPOCH
-                || epoch > MAX_EPOCH || subsidy < stake
+                || stake < MIN_STAKE || stake > MAX_STAKE || fee > stake / MAX_FEE_DIVISOR
+                || uint256(fee) * MIN_FEE_DIVISOR < stake || epoch < MIN_EPOCH || epoch > MAX_EPOCH
+                || prior < MIN_PRIOR || prior > MAX_PRIOR || subsidy < stake
         ) revert BadParams();
 
         potId = ++potCount;
@@ -188,8 +201,9 @@ contract EvidencePots is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient {
         p.fee = fee;
         p.cutoff = cutoff;
         p.epoch = epoch;
+        p.prior = prior;
         _potsOf[market].push(potId);
-        emit PotOpened(potId, market, msg.sender, stake, fee, cutoff, epoch);
+        emit PotOpened(potId, market, msg.sender, stake, fee, cutoff, epoch, prior);
         _fund(potId, p, subsidy);
     }
 
@@ -218,7 +232,7 @@ contract EvidencePots is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient {
     /// @notice Sends a sealed forecast: the probability of YES in basis points, encrypted. The caller pays the pot's
     ///         stake and fee in plain USDC. `reasonsHash` is keccak256 of the text the sender will publish after
     ///         the cutoff, or zero for a forecast without reasons.
-    /// @dev A forecast above 10,000 counts as the market's price: it earns and loses nothing.
+    /// @dev A forecast above 10,000 counts as the pot's prior: it earns and loses nothing.
     function commit(uint256 potId, externalEuint32 forecastIn, bytes calldata inputProof, bytes32 reasonsHash)
         external
         nonReentrant
@@ -227,16 +241,15 @@ contract EvidencePots is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient {
     {
         Pot storage p = _pot(potId);
         if (block.timestamp >= p.cutoff) revert Closed();
-        VeiledMarkets.Market memory k = markets.getMarket(p.market);
-        if (k.outcome != 0) revert Closed();
-        uint16 baseline = uint16((uint256(k.price) * BPS) / 1e18);
+        if (markets.getMarket(p.market).outcome != 0) revert Closed();
+        uint16 prior = p.prior;
 
         _take(uint256(p.stake) + p.fee);
         p.subsidy += p.fee;
 
         euint32 forecast = FHE.fromExternal(forecastIn, inputProof);
-        forecast = FHE.select(FHE.le(forecast, BPS), forecast, FHE.asEuint32(baseline));
-        (ebool up, euint32 yesMag, euint32 noMag) = _credits(forecast, baseline);
+        forecast = FHE.select(FHE.le(forecast, BPS), forecast, FHE.asEuint32(prior));
+        (ebool up, euint32 yesMag, euint32 noMag) = _credits(forecast, prior);
         euint64 yes = FHE.asEuint64(yesMag);
         euint64 no = FHE.asEuint64(noMag);
         euint64 zero = FHE.asEuint64(0);
@@ -251,13 +264,12 @@ contract EvidencePots is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient {
         index = p.items++;
         Item storage it = _items[potId][index];
         it.sender = msg.sender;
-        it.baseline = baseline;
         it.committedAt = uint64(block.timestamp);
         it.reasonsHash = reasonsHash;
         it.forecast = forecast;
         FHE.allowThis(forecast);
         FHE.allow(forecast, msg.sender);
-        emit Committed(potId, index, msg.sender, baseline, reasonsHash);
+        emit Committed(potId, index, msg.sender, reasonsHash);
     }
 
     /// @notice Publishes an item's reasons after the cutoff. Anyone who holds the text may send it.
@@ -320,19 +332,21 @@ contract EvidencePots is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient {
     // ------------------------------------------------------------------------------------------------------------
 
     /// @notice Takes the market's outcome and lets the two sums that decide the payments be decrypted. An INVALID
-    ///         market, or a pot without items, is settled at once: every stake and the whole subsidy go back.
+    ///         market, or a pot that fewer than three items joined, is settled at once without opening anything:
+    ///         every stake and the whole subsidy go back. (Sums over one or two items would give them away.)
     function sealScores(uint256 potId) external nonReentrant {
         Pot storage p = _pot(potId);
         if (p.outcome != 0) revert AlreadyDone();
         uint8 outcome = markets.getMarket(p.market).outcome;
         if (outcome == 0) revert NotResolved();
         p.outcome = outcome;
-        if (outcome == INVALID || p.items == 0) {
-            _score(potId, p, 0, 0);
+        if (outcome == INVALID || p.items < MIN_CROWD) {
+            _unscored(potId, p);
             return;
         }
         (bytes32 upHandle, bytes32 allHandle) = scoreHandles(potId);
         p.scoresSealed = true;
+        p.scoresSealedAt = uint64(block.timestamp);
         FHE.makePubliclyDecryptable(euint64.wrap(upHandle));
         FHE.makePubliclyDecryptable(euint64.wrap(allHandle));
         emit ScoresSealed(potId, outcome, upHandle, allHandle);
@@ -345,26 +359,39 @@ contract EvidencePots is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient {
         bytes32[] memory handles = new bytes32[](2);
         (handles[0], handles[1]) = scoreHandles(potId);
         FHE.checkSignatures(handles, abi.encode(up, all), proof);
-        // Items above their baseline gain if YES and lose if NO; the others the reverse.
+        // Items above the prior gain if YES and lose if NO; the others the reverse.
         if (p.outcome == YES) _score(potId, p, up, all - up);
         else _score(potId, p, all - up, up);
     }
 
+    /// @notice Settles a pot whose two sums did not come back within a day of being sealed: nothing is scored, and
+    ///         every stake and the whole subsidy go back. Anyone may call it.
+    function voidStaleScores(uint256 potId) external nonReentrant {
+        Pot storage p = _pot(potId);
+        if (!p.scoresSealed || p.scored) revert AlreadyDone();
+        if (block.timestamp < p.scoresSealedAt + STALE_AFTER) revert TooEarly();
+        _unscored(potId, p);
+    }
+
     /// @notice Pays an item. Every item makes the same call; the amount is a confidential transfer whether the item
-    ///         gained or lost. Anyone may call it for any item.
+    ///         gained or lost. Anyone may call it for any item. An item with reasons is paid once they are public,
+    ///         or `REASONS_GRACE` after the pot was scored if they never are: a lost text delays, it does not lock.
     function claim(uint256 potId, uint32 index) external nonReentrant {
         Pot storage p = _pot(potId);
         if (!p.scored) revert NotScored();
         Item storage it = _item(potId, index);
         if (it.claimed) revert AlreadyDone();
-        if (it.reasonsHash != 0 && !it.reasonsPublished) revert ReasonsNotPublished();
+        if (it.reasonsHash != 0 && !it.reasonsPublished && block.timestamp < p.scoredAt + REASONS_GRACE) {
+            revert ReasonsNotPublished();
+        }
         it.claimed = true;
 
         euint64 pay;
-        if (p.outcome == INVALID) {
+        if (p.lossMul == 0) {
+            // not scored: the stake comes back
             pay = FHE.asEuint64(p.stake);
         } else {
-            (ebool up, euint32 yesMag, euint32 noMag) = _credits(it.forecast, it.baseline);
+            (ebool up, euint32 yesMag, euint32 noMag) = _credits(it.forecast, p.prior);
             bool yes = p.outcome == YES;
             euint64 mag = FHE.asEuint64(yes ? yesMag : noMag);
             ebool gained = yes ? up : FHE.not(up);
@@ -461,11 +488,11 @@ contract EvidencePots is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient {
     }
 
     /// @dev The sizes of an item's credit for each outcome, times 1e8, and whether the forecast is above the
-    ///      baseline. Above it, the item gains `yesMag` if YES and loses `noMag` if NO; otherwise the reverse.
-    ///      With f the forecast and m the baseline, both in basis points:
+    ///      prior. Above it, the item gains `yesMag` if YES and loses `noMag` if NO; otherwise the reverse.
+    ///      With f the forecast and m the prior, both in basis points:
     ///        credit if YES = (1e4 - m)^2 - (1e4 - f)^2,   credit if NO = m^2 - f^2.
-    function _credits(euint32 forecast, uint16 baseline) internal returns (ebool up, euint32 yesMag, euint32 noMag) {
-        uint32 m = baseline;
+    function _credits(euint32 forecast, uint16 prior) internal returns (ebool up, euint32 yesMag, euint32 noMag) {
+        uint32 m = prior;
         uint32 yesBase = (BPS - m) * (BPS - m);
         uint32 noBase = m * m;
         euint32 sq = FHE.mul(forecast, forecast); // f^2
@@ -482,6 +509,7 @@ contract EvidencePots is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient {
     ///      units an item, which is why the forfeits are counted that much lower.
     function _score(uint256 potId, Pot storage p, uint64 pos, uint64 neg) internal {
         p.scored = true;
+        p.scoredAt = uint64(block.timestamp);
         p.pos = pos;
         p.neg = neg;
         uint256 unit = (uint256(p.stake) << 32) / SCALE;
@@ -502,5 +530,14 @@ contract EvidencePots is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient {
         uint256 unfunded = (uint256(p.subsidy - p.funded) * (p.subsidy - gains)) / p.subsidy;
         seed += uint64(forfeits + unfunded);
         emit Scored(potId, p.outcome, pos, neg, uint64(gains), uint64(forfeits));
+    }
+
+    /// @dev Ends a pot without scoring it. Both multipliers stay zero, so `claim` pays every item its stake and
+    ///      `refund` every funder what they put in; fees and seed have no funder to go back to.
+    function _unscored(uint256 potId, Pot storage p) internal {
+        p.scored = true;
+        p.scoredAt = uint64(block.timestamp);
+        seed += p.subsidy - p.funded;
+        emit Scored(potId, p.outcome, 0, 0, 0, 0);
     }
 }

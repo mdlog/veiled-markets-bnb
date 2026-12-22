@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prepares a local chain for end-to-end work: the cleartext FHEVM stack, the contracts, the mock tokens and feeds.
-#   anvil --chain-id 31337            (in another terminal)
+#   anvil --chain-id 31337 --prune-history   (in another terminal; without the flag it writes gigabytes of old states)
 #   scripts/local.sh                  (wipes the node's state, then installs everything)
 # Then: (cd keeper && npm run e2e)  or  (cd keeper && npm start) + (cd app && npm run dev)
 set -euo pipefail

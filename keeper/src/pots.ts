@@ -1,14 +1,18 @@
 // Evidence pots: the keeper opens the crowd forecast when three new sealed forecasts have joined, takes a resolved
-// market's outcome, fixes the payment rule from the two opened sums, and pays every item. Like the rest of the
-// keeper, every call here is open to any account.
+// market's outcome, fixes the payment rule from the two opened sums (or gives them up after a day, which returns
+// every stake), and pays every item. Like the rest of the keeper, every call here is open to any account.
 import { keccak256, toHex, type Hex } from 'viem'
-import { chainNow, log, mined, ONE, ZERO_HANDLE, type Ctx } from './chain.js'
+import { chainNow, log, mined, ONE, WAD, ZERO_HANDLE, type Ctx } from './chain.js'
 
 const MIN_CROWD = 3
 const PAGE = 100
 const DECRYPT_TIMEOUT = Number(process.env.DECRYPT_TIMEOUT_SECONDS ?? 120) * 1000
 /** How many of the newest pots to look after. */
 const LOOKBACK = BigInt(process.env.POT_LOOKBACK ?? 200)
+/** Sums that have been decryptable this long without coming back are given up: the pot returns every stake. */
+const SCORES_STALE_AFTER = 86_400
+/** An item whose reasons were never published is paid this long after its pot was scored. */
+const REASONS_GRACE = 30 * 86_400
 /** Pots with nothing left to do. */
 const finished = new Set<bigint>()
 
@@ -29,12 +33,20 @@ export async function tickPots(ctx: Ctx): Promise<void> {
 /** One step per pot per tick: open a forecast, take the outcome, fix the scores, or pay. */
 async function tickPot(ctx: Ctx, id: bigint, now: number) {
   const p = await ctx.pots.read.getPot([id])
-  if (p.scored) return pay(ctx, id, p.items, p.opener)
+  if (p.scored) return pay(ctx, id, p.items, p.opener, now >= Number(p.scoredAt) + REASONS_GRACE)
   if (p.scoresSealed) {
     const [up, all] = await ctx.pots.read.scoreHandles([id])
-    const { clearValues, decryptionProof } = await ctx.sdk.decryption.decryptPublicValues([up, all], { timeout: DECRYPT_TIMEOUT })
-    const v = clearValues as Record<string, bigint>
-    await mined(ctx, `fix the scores of pot ${id}`, ctx.pots.write.postScores([id, BigInt(v[up]!), BigInt(v[all]!), decryptionProof as Hex]))
+    let opened: Awaited<ReturnType<typeof ctx.sdk.decryption.decryptPublicValues>>
+    try {
+      opened = await ctx.sdk.decryption.decryptPublicValues([up, all], { timeout: DECRYPT_TIMEOUT })
+    } catch (e) {
+      // The sums never came back: after a day the pot is ended unscored, so that stakes and subsidy are not stuck.
+      if (now < Number(p.scoresSealedAt) + SCORES_STALE_AFTER) throw e
+      await mined(ctx, `give up the scores of pot ${id}`, ctx.pots.write.voidStaleScores([id]))
+      return
+    }
+    const v = opened.clearValues as Record<string, bigint>
+    await mined(ctx, `fix the scores of pot ${id}`, ctx.pots.write.postScores([id, BigInt(v[up]!), BigInt(v[all]!), opened.decryptionProof as Hex]))
     return
   }
   if ((await ctx.markets.read.getMarket([p.market])).outcome !== 0) {
@@ -56,14 +68,15 @@ async function tickPot(ctx: Ctx, id: bigint, now: number) {
   }
 }
 
-/** Pays every item that can be paid (one with reasons waits until they are published) and refunds the opener. */
-async function pay(ctx: Ctx, id: bigint, items: number, opener: `0x${string}`) {
+/** Pays every item that can be paid and refunds the opener. An item with reasons waits until they are published,
+ *  or until the grace after scoring has passed (`graceOver`). */
+async function pay(ctx: Ctx, id: bigint, items: number, opener: `0x${string}`, graceOver: boolean) {
   let waiting = 0
   for (let from = 0; from < items; from += PAGE) {
     const page = await ctx.pots.read.getItems([id, from, PAGE])
     for (const [offset, item] of page.entries()) {
       if (item.claimed) continue
-      if (item.reasonsHash !== ZERO_HANDLE && !item.reasonsPublished) {
+      if (item.reasonsHash !== ZERO_HANDLE && !item.reasonsPublished && !graceOver) {
         waiting += 1
         continue
       }
@@ -95,16 +108,21 @@ export interface PotSpec {
   subsidy?: bigint
   cutoff: number
   epochSeconds?: number
+  /** What every forecast is scored against, in percent of YES. Default: the market's price now. */
+  priorPercent?: number
 }
 
 export async function openPot(ctx: Ctx, spec: PotSpec): Promise<bigint> {
   const stake = spec.stake ?? 5n * ONE
   const subsidy = spec.subsidy ?? 50n * ONE
+  // The prior is fixed here for the pot's whole life: the contract takes 1% to 99%.
+  const price = Number(((await ctx.markets.read.getMarket([spec.market])).price * 10_000n) / WAD)
+  const prior = Math.min(9900, Math.max(100, spec.priorPercent === undefined ? price : Math.round(spec.priorPercent * 100)))
   await ensureUsdc(ctx, subsidy)
   await mined(
     ctx,
-    `open a pot on market ${spec.market}`,
-    ctx.pots.write.open([spec.market, stake, spec.fee ?? stake / 20n, BigInt(spec.cutoff), spec.epochSeconds ?? 3600, subsidy]),
+    `open a pot on market ${spec.market} (prior ${(prior / 100).toFixed(1)}%)`,
+    ctx.pots.write.open([spec.market, stake, spec.fee ?? stake / 20n, BigInt(spec.cutoff), spec.epochSeconds ?? 3600, prior, subsidy]),
   )
   return ctx.pots.read.potCount()
 }

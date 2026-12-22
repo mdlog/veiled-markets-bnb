@@ -64,7 +64,9 @@ if (deadline > now + DAY) {
       'and no dispute, bonds are returned and the market is INVALID: every share pays out at the last cleared price.',
     resolver: { kind: 'court', opens: deadline + 60, closes: deadline + 60 + 3 * DAY },
     tradingEnds: deadline,
-    resolveBy: deadline + 9 * DAY, // three days of voting, a day to dispute, three more for a second vote, and slack
+    // three days of voting, a day to dispute, three more for a second vote, and a day for each of the two counts:
+    // the court's own bound is deadline + 9 days + 60 seconds
+    resolveBy: deadline + 10 * DAY,
     batchSeconds: 30,
     liquidity: 2000n * ONE,
     blurBits: 26,

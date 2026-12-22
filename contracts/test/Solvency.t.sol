@@ -89,11 +89,12 @@ contract SolvencyTest is Base {
             _assertSolvent(batches + 1);
         }
 
-        // leave one batch sealed and one open, then end both markets
+        // one batch sealed and one open when the answers come: both clear, then both markets end
         _order(alice, ids[0], 10 * ONE, 0, 0, 0);
         _seal(ids[0]);
         _order(bob, ids[0], 0, 10 * ONE, 0, 0);
         for (uint256 m; m < ids.length; ++m) {
+            _drain(ids[m]);
             resolver.set(markets.getMarket(ids[m]).questionId, uint8(1 + _rand(3)));
             markets.resolve(ids[m]);
         }

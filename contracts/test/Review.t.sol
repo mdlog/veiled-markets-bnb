@@ -128,7 +128,9 @@ contract ReviewTest is Base {
 
     // ---- shared helpers ------------------------------------------------------------------------------------------
 
+    /// @dev A market does not end while a batch is on its way: what is pending is cleared first.
     function _resolve(uint256 id, uint8 outcome) internal {
+        _drain(id);
         resolver.set(markets.getMarket(id).questionId, outcome);
         markets.resolve(id);
     }
@@ -577,7 +579,7 @@ contract ReviewTest is Base {
         _run(id);
         _assertCovered(id, all, 4);
 
-        // 5. one batch sealed and one open when the market ends
+        // 5. one batch sealed and one open when the answer comes: both clear, then the market ends
         _order(alice, id, 10 * ONE, 0, 0, 0);
         _seal(id);
         _order(bob, id, 0, 10 * ONE, 0, _no(id, bob.addr) / 2);
@@ -624,7 +626,7 @@ contract ReviewTest is Base {
             _order(carol, b, 0, 90 * ONE, 0, _no(b, carol.addr) / 2);
             _run(b);
         }
-        // market a ends with one batch sealed and one open
+        // market a has one batch sealed and one open when its answer comes: both clear, then it ends
         _order(alice, a, 10 * ONE, 0, 0, 0);
         _seal(a);
         _order(bob, a, 0, 10 * ONE, 0, 0);
@@ -730,10 +732,19 @@ contract ReviewTest is Base {
         markets.settle(id, _one(address(markets)));
         assertEq(markets.orderOf(id, address(markets)).batch, bId);
 
-        // after the end
+        // the end waits for an order that is on its way, and then the order has traded
         _order(bob, id, 10 * ONE, 0, 0, 0);
         uint64 bobCash = _cash(bob.addr);
-        _resolve(id, 1);
+        resolver.set(markets.getMarket(id).questionId, 1);
+        vm.expectRevert(VeiledMarkets.BatchPending.selector);
+        markets.resolve(id);
+        bId = _seal(id);
+        vm.expectRevert(VeiledMarkets.BatchPending.selector);
+        markets.resolve(id);
+        _clear(id, bId);
+        markets.resolve(id);
+
+        // after the end
         vm.expectRevert(VeiledMarkets.BatchNotReady.selector);
         markets.sealBatch(id);
         vm.prank(bob.addr);
@@ -745,8 +756,9 @@ contract ReviewTest is Base {
         markets.cancelUnresolved(id);
         bytes32 rules = markets.getMarket(id).rulesHash;
         _orderExpecting(carol, id, rules, [ONE, 0, 0, 0], VeiledMarkets.TradingClosed.selector);
-        markets.settle(id, _one(bob.addr)); // the way out for an order that was open at the end
-        assertEq(_cash(bob.addr), bobCash + 10 * ONE);
+        markets.settle(id, _one(bob.addr)); // fills the order that was open when the answer came
+        assertEq(_cash(bob.addr), bobCash, "it traded: no cash comes back");
+        assertGt(_yes(id, bob.addr), 10 * ONE, "he holds the YES it bought");
     }
 
     function test_C6_cancelAndOrderAgain_countsOnce_andFillsOnce() public {
@@ -1216,10 +1228,14 @@ contract ReviewTest is Base {
         assertEq(v.market.outcome, 0);
         assertEq(v.price.answer, 62_000e8);
         assertEq(v.price.latest, 62_100e8);
+        // the order in batch 3 trades before the market ends; the empty batch 4 is closed by the end
+        _drain(id);
         markets.resolve(id);
         v = lens.market(id);
         assertEq(v.market.outcome, 1);
-        _same(v.open, id, 3);
+        _same(v.previous, id, 3);
+        assertEq(v.previous.state, 2);
+        _same(v.open, id, 4);
         assertEq(v.open.state, 3);
 
         // paging never runs past either end

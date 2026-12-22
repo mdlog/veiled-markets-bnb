@@ -202,6 +202,7 @@ contract VeiledMarkets is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient 
     error NotResolved();
     error AlreadyResolved();
     error ResolverNotDone();
+    error BatchPending();
     error TooEarly();
     error AlreadyPaid();
     error NotAllowed();
@@ -716,14 +717,21 @@ contract VeiledMarkets is ZamaBscConfig, Ownable2Step, ReentrancyGuardTransient 
         emit BatchVoided(id, bId, reason);
     }
 
-    /// @dev Ends the market. Batches that have not cleared are refunded, so every order can be settled.
+    /// @dev Ends the market. An order sent before the end of trading still trades: the market does not end while its
+    ///      open batch holds orders or its last sealed batch waits for its totals. Anyone can seal and clear them,
+    ///      and a batch whose totals never come is voided after a day. (If ending the market refunded them, whoever
+    ///      saw the answer first could take a losing order of the last batch back by ending the market.)
+    ///      Two days after `resolveBy` the market ends whatever is pending, and that is refunded: an exit must not
+    ///      depend on a call that might fail.
     function _finish(uint256 id, Market storage k, uint8 outcome) internal {
         uint32 bId = k.batch;
-        _void(id, bId, _batches[id][bId], VoidReason.MarketEnded);
-        if (bId > 1) {
-            Batch storage prev = _batches[id][bId - 1];
-            if (prev.state == BatchState.Sealed) _void(id, bId - 1, prev, VoidReason.MarketEnded);
+        Batch storage open = _batches[id][bId];
+        bool waiting = bId > 1 && _batches[id][bId - 1].state == BatchState.Sealed;
+        if ((waiting || open.orders != 0) && block.timestamp <= uint256(k.resolveBy) + 2 * STALE_AFTER) {
+            revert BatchPending();
         }
+        _void(id, bId, open, VoidReason.MarketEnded);
+        if (waiting) _void(id, bId - 1, _batches[id][bId - 1], VoidReason.MarketEnded);
         k.outcome = outcome;
         emit MarketResolved(id, outcome);
     }

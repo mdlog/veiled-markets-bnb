@@ -749,8 +749,9 @@ contract SealedCourtTest is Base {
     function test_market_mustStopTradingBeforeVotingOpens_andWaitForADispute() public {
         (, uint64 decidedFrom, uint64 answersBy) = court.open(abi.encode(t0 + 1 days, t0 + 3 days));
         assertEq(decidedFrom, t0 + 1 days, "voting opens");
-        // voting closes, a day to dispute, a second vote as long as the first, an hour for each count
-        assertEq(answersBy, t0 + 3 days + WINDOW + 2 days + 2 hours);
+        // voting closes, a day to dispute, a second vote as long as the first, and for each of the two counts the
+        // day after which a count that has not come is given up
+        assertEq(answersBy, t0 + 3 days + WINDOW + 2 days + 2 * court.STALE_AFTER());
 
         VeiledMarkets.NewMarket memory p = _params(1000 * ONE, HALF, 100);
         p.resolver = address(court);

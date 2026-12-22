@@ -51,13 +51,13 @@ const id = await createMarket(keeper, {
   batchSeconds: 10,
 })
 
-// an evidence pot on the market: three sealed forecasts against a price of 50%, one of them with written reasons
+// an evidence pot on the market: three sealed forecasts against a prior of 50%, one of them with written reasons
 const potId = await openPot(keeper, { market: id, cutoff: now + 200, epochSeconds: 60 })
 const reasons = reasonsText('The feed printed 88,400 a minute ago and has not been below the line today.', ['https://data.chain.link/'])
 const items = [await sendForecast(carol, potId, 80, reasons), await sendForecast(dave, potId, 20), await sendForecast(erin, potId, 60)]
 assert.deepEqual(items, [0, 1, 2])
 const sealed = await keeper.pots.read.getItems([potId, 0, 3])
-assert.equal(sealed[0]!.baseline, 5000, 'an item is scored against the price when it was sent')
+assert.equal((await keeper.pots.read.getPot([potId])).prior, 5000, "every item is scored against the pot's prior: the market's price when the pot opened")
 assert.equal((await reveal(carol, carol.deployment.pots, [sealed[0]!.forecast]))[0], 8000n, 'a sender can read back their own forecast')
 await assert.rejects(reveal(dave, dave.deployment.pots, [sealed[0]!.forecast]), 'nobody else can')
 

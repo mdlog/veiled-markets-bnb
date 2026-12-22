@@ -34,9 +34,15 @@ contract EvidencePotsTest is Base {
 
     // ---- helpers ---------------------------------------------------------------------------------------------
 
+    /// @dev The market's last price in basis points: what these tests name as a pot's prior.
+    function _priceOf(uint256 market) internal view returns (uint16) {
+        return uint16((uint256(markets.getMarket(market).price) * 1e4) / 1e18);
+    }
+
     function _openPot(uint256 market, uint64 subsidy) internal returns (uint256 potId) {
+        uint16 prior = _priceOf(market); // read first: a prank is used up by the next call
         vm.prank(funder.addr);
-        potId = pots.open(market, STAKE, FEE, uint64(block.timestamp + 1 days), EPOCH, subsidy);
+        potId = pots.open(market, STAKE, FEE, uint64(block.timestamp + 1 days), EPOCH, prior, subsidy);
     }
 
     function _commit(uint256 potId, Account memory who, uint32 bps, bytes32 reasonsHash)
@@ -81,7 +87,7 @@ contract EvidencePotsTest is Base {
         return pots.getItems(potId, index, 1)[0];
     }
 
-    /// @dev The credit of forecast `f` against baseline `m` if the market resolves `yes`, times 1e8.
+    /// @dev The credit of forecast `f` against the prior `m` if the market resolves `yes`, times 1e8.
     function _credit(uint256 f, uint256 m, bool yes) internal pure returns (int256) {
         if (yes) return int256((1e4 - m) * (1e4 - m)) - int256((1e4 - f) * (1e4 - f));
         return int256(m * m) - int256(f * f);
@@ -90,7 +96,7 @@ contract EvidencePotsTest is Base {
     /// @dev What the contract pays an item, from the pot's public numbers.
     function _expected(uint256 potId, uint256 f, uint256 m) internal view returns (uint64) {
         EvidencePots.Pot memory p = pots.getPot(potId);
-        if (p.outcome == 3) return p.stake;
+        if (p.lossMul == 0) return p.stake; // not scored
         int256 c = _credit(f, m, p.outcome == 1);
         if (c >= 0) return p.stake + uint64((uint256(c) * p.gainMul) >> 32);
         return p.stake - uint64((uint256(-c) * p.lossMul) >> 32);
@@ -150,27 +156,37 @@ contract EvidencePotsTest is Base {
         uint64 soon = uint64(block.timestamp + 1 hours);
         vm.startPrank(funder.addr);
         vm.expectRevert(EvidencePots.BadParams.selector);
-        pots.open(999, STAKE, FEE, soon, EPOCH, 100 * ONE); // no such market
+        pots.open(999, STAKE, FEE, soon, EPOCH, 5000, 100 * ONE); // no such market
         vm.expectRevert(EvidencePots.BadParams.selector);
-        pots.open(market, STAKE, FEE, ends + 1, EPOCH, 100 * ONE); // items after trading ends
+        pots.open(market, STAKE, FEE, ends + 1, EPOCH, 5000, 100 * ONE); // items after trading ends
         vm.expectRevert(EvidencePots.BadParams.selector);
-        pots.open(market, STAKE, FEE, uint64(block.timestamp), EPOCH, 100 * ONE); // cutoff not in the future
+        pots.open(market, STAKE, FEE, uint64(block.timestamp), EPOCH, 5000, 100 * ONE); // cutoff not in the future
         vm.expectRevert(EvidencePots.BadParams.selector);
-        pots.open(market, ONE / 2, 0, soon, EPOCH, 100 * ONE); // stake too small
+        pots.open(market, ONE - 1, ONE / 20, soon, EPOCH, 5000, 100 * ONE); // stake too small
         vm.expectRevert(EvidencePots.BadParams.selector);
-        pots.open(market, 501 * ONE, 0, soon, EPOCH, 1000 * ONE); // stake too large
+        pots.open(market, 500 * ONE + 1, 25 * ONE, soon, EPOCH, 5000, 1000 * ONE); // stake too large
         vm.expectRevert(EvidencePots.BadParams.selector);
-        pots.open(market, STAKE, STAKE / 10 + 1, soon, EPOCH, 100 * ONE); // fee above a tenth of the stake
+        pots.open(market, STAKE, STAKE / 10 + 1, soon, EPOCH, 5000, 100 * ONE); // fee above a tenth of the stake
         vm.expectRevert(EvidencePots.BadParams.selector);
-        pots.open(market, STAKE, FEE, soon, 30, 100 * ONE); // epoch too short
+        pots.open(market, STAKE, STAKE / 100 - 1, soon, EPOCH, 5000, 100 * ONE); // fee below a hundredth of it
         vm.expectRevert(EvidencePots.BadParams.selector);
-        pots.open(market, STAKE, FEE, soon, EPOCH, STAKE - 1); // a subsidy that could not pay one item
+        pots.open(market, STAKE, FEE, soon, 30, 5000, 100 * ONE); // epoch too short
+        vm.expectRevert(EvidencePots.BadParams.selector);
+        pots.open(market, STAKE, FEE, soon, EPOCH, 99, 100 * ONE); // a prior below 1%
+        vm.expectRevert(EvidencePots.BadParams.selector);
+        pots.open(market, STAKE, FEE, soon, EPOCH, 9901, 100 * ONE); // a prior above 99%
+        vm.expectRevert(EvidencePots.BadParams.selector);
+        pots.open(market, STAKE, FEE, soon, EPOCH, 5000, STAKE - 1); // a subsidy that could not pay one item
+
+        // the smallest and the largest of each are accepted
+        pots.open(market, ONE, ONE / 100, soon, 60, 100, ONE);
+        pots.open(market, 500 * ONE, 50 * ONE, ends, 7 days, 9900, 500 * ONE);
         vm.stopPrank();
 
         _resolve(market, 1);
         vm.expectRevert(EvidencePots.BadParams.selector);
         vm.prank(funder.addr);
-        pots.open(market, STAKE, FEE, soon, EPOCH, 100 * ONE); // the market is over
+        pots.open(market, STAKE, FEE, soon, EPOCH, 5000, 100 * ONE); // the market is over
     }
 
     // ---- items -----------------------------------------------------------------------------------------------
@@ -190,7 +206,7 @@ contract EvidencePotsTest is Base {
 
         EvidencePots.Item memory it = _item(potId, index);
         assertEq(it.sender, alice.addr);
-        assertEq(it.baseline, 3000, "the market's price when the item was sent");
+        assertEq(p.prior, 3000, "what the item is scored against is the pot's, fixed when it opened");
         assertEq(it.reasonsHash, keccak256("because"));
         assertEq(plaintextOf(it.forecast), 7200);
         assertTrue(_canReadForecast(potId, index, alice));
@@ -220,10 +236,12 @@ contract EvidencePotsTest is Base {
         pots.commit(second, enc, proof, bytes32(0));
     }
 
-    function test_aForecastAbove100Percent_countsAsTheMarketsPrice() public {
+    function test_aForecastAbove100Percent_countsAsThePrior() public {
         uint256 market = _newMarket();
         uint256 potId = _openPot(market, 100 * ONE);
         uint32 index = _commit(potId, alice, 10_001);
+        _commit(potId, bob, 8000);
+        _commit(potId, carol, 2000);
         assertEq(plaintextOf(_item(potId, index).forecast), 5000);
 
         vm.warp(block.timestamp + 1 days);
@@ -295,7 +313,7 @@ contract EvidencePotsTest is Base {
         uint256 potId = _openPot(market, 100 * ONE);
         uint32 a = _commit(potId, alice, 8000); // toward YES
         uint32 b = _commit(potId, bob, 2000); // toward NO
-        uint32 c = _commit(potId, carol, 5000); // the market's price
+        uint32 c = _commit(potId, carol, 5000); // the prior
 
         vm.warp(block.timestamp + 1 days);
         vm.expectRevert(EvidencePots.NotResolved.selector);
@@ -317,7 +335,7 @@ contract EvidencePotsTest is Base {
         pots.claim(potId, c);
         assertApproxEqAbs(_cash(alice.addr) - before[0], STAKE + (STAKE * 21) / 100, 2, "stake plus 21%");
         assertApproxEqAbs(_cash(bob.addr) - before[1], STAKE - (STAKE * 39) / 100, 2, "stake less 39%");
-        assertEq(_cash(carol.addr) - before[2], STAKE, "the market's own price earns nothing");
+        assertEq(_cash(carol.addr) - before[2], STAKE, "the prior itself earns nothing");
         assertEq(_cash(alice.addr) - before[0], _expected(potId, 8000, 5000));
         assertEq(_cash(bob.addr) - before[1], _expected(potId, 2000, 5000));
 
@@ -331,6 +349,7 @@ contract EvidencePotsTest is Base {
         uint256 potId = _openPot(market, 100 * ONE);
         uint32 a = _commit(potId, alice, 9000);
         uint32 b = _commit(potId, bob, 500);
+        _commit(potId, carol, 3000); // the prior: no credit either way
 
         vm.warp(block.timestamp + 1 days);
         _resolve(market, 2);
@@ -403,6 +422,7 @@ contract EvidencePotsTest is Base {
         uint256 potId = _openPot(market, 100 * ONE);
         _commit(potId, alice, 8000);
         _commit(potId, bob, 2000);
+        _commit(potId, carol, 6000);
         vm.warp(block.timestamp + 1 days);
         _resolve(market, 1);
         pots.sealScores(potId);
@@ -426,6 +446,7 @@ contract EvidencePotsTest is Base {
         pots.fund(potId, 40 * ONE);
         _commit(potId, bob, 8000);
         _commit(potId, carol, 2000);
+        _commit(potId, dave, 5000);
 
         vm.warp(block.timestamp + 1 days);
         _resolve(market, 1);
@@ -446,12 +467,13 @@ contract EvidencePotsTest is Base {
         pots.refund(potId, bob.addr);
 
         // carol lost 39% of a stake: it is in the seed (less the rounding allowance), not with a funder
-        uint256 forfeits = (uint256(STAKE) * 39) / 100 - 4;
-        uint256 feesLeft = (uint256(2 * FEE) * left) / p.subsidy;
+        uint256 forfeits = (uint256(STAKE) * 39) / 100 - 6;
+        uint256 feesLeft = (uint256(3 * FEE) * left) / p.subsidy;
         assertEq(pots.seed(), forfeits + feesLeft);
 
         pots.claim(potId, 0);
         pots.claim(potId, 1);
+        pots.claim(potId, 2);
         assertGe(_cash(address(pots)), pots.seed(), "everything paid, the seed is still covered");
         assertLe(_cash(address(pots)) - pots.seed(), 12, "and almost nothing else is left");
     }
@@ -460,6 +482,8 @@ contract EvidencePotsTest is Base {
         uint256 market = _newMarket();
         uint256 potId = _openPot(market, 100 * ONE);
         _commit(potId, alice, 100);
+        _commit(potId, bob, 5000);
+        _commit(potId, carol, 5000);
         vm.warp(block.timestamp + 1 days);
         _resolve(market, 1);
         _score(potId);
@@ -486,12 +510,13 @@ contract EvidencePotsTest is Base {
 
     // ---- reasons and records ---------------------------------------------------------------------------------
 
-    function test_reasons_arePublishedAfterTheCutoff_andAnItemWithReasonsIsPaidOnlyThen() public {
+    function test_reasons_arePublishedAfterTheCutoff_andAnItemWithReasonsWaitsForThem() public {
         string memory text = '{"v":1,"note":"The feed has printed above the line since 09:00.","salt":"8f3a"}';
         uint256 market = _newMarket();
         uint256 potId = _openPot(market, 100 * ONE);
         uint32 index = _commit(potId, alice, 8000, keccak256(bytes(text)));
         uint32 plain = _commit(potId, bob, 8000);
+        _commit(potId, carol, 4000);
 
         vm.expectRevert(EvidencePots.TooEarly.selector);
         pots.publishReasons(potId, index, text);
@@ -526,13 +551,14 @@ contract EvidencePotsTest is Base {
         bytes32 hash = keccak256("because");
         _commit(potId, alice, 8000, hash);
         _commit(potId, bob, 2000);
+        _commit(potId, dave, 5000);
 
         vm.prank(admin.addr);
         markets.setPaused(true);
 
         vm.startPrank(funder.addr);
         vm.expectRevert(EvidencePots.IsPaused.selector);
-        pots.open(market, STAKE, FEE, uint64(block.timestamp + 1 days), EPOCH, 100 * ONE);
+        pots.open(market, STAKE, FEE, uint64(block.timestamp + 1 days), EPOCH, 5000, 100 * ONE);
         vm.expectRevert(EvidencePots.IsPaused.selector);
         pots.fund(potId, ONE);
         vm.stopPrank();
@@ -577,7 +603,7 @@ contract EvidencePotsTest is Base {
 
     // ---- properties ------------------------------------------------------------------------------------------
 
-    /// @dev Two forecasts on both sides of the price never beat the stakes they cost, whatever wins.
+    /// @dev Two forecasts on both sides of the prior never beat the stakes they cost, whatever wins.
     /// forge-config: default.fuzz.runs = 24
     function testFuzz_forecastingBothSides_neverComesOutAhead(uint256 priceSeed, uint256 distanceSeed, bool yesWins)
         public
@@ -589,6 +615,7 @@ contract EvidencePotsTest is Base {
         uint256 distance = bound(distanceSeed, 1, m < 5000 ? m : 1e4 - m); // the same distance on both sides
         uint32 a = _commit(potId, alice, uint32(m + distance));
         uint32 b = _commit(potId, alice, uint32(m - distance));
+        _commit(potId, bob, uint32(m)); // a third item, so that the pot is scored
 
         vm.warp(block.timestamp + 1 days);
         _resolve(market, yesWins ? 1 : 2);
@@ -599,6 +626,38 @@ contract EvidencePotsTest is Base {
         uint64 got = _cash(alice.addr) - before;
         assertLe(got, 2 * STAKE, "the pair never comes out ahead");
         if (distance >= 100) assertLt(got, 2 * STAKE, "and a pair one point apart or more loses");
+    }
+
+    /// @dev No two forecasts come out ahead whatever wins. Every item has the same prior, and at the prior's own odds
+    ///      every forecast loses on average, so a pair that gains on one answer must lose on the other. (It may gain
+    ///      more than it loses: with a prior of 95% a forecast of 50% risks 0.25 of a stake to win 0.65. That is a
+    ///      bet against the prior, not free money.) When an item was scored against the market's price at the moment
+    ///      it was sent, two forecasts sent at two prices did come out ahead both ways.
+    /// forge-config: default.fuzz.runs = 24
+    function testFuzz_noPairOfForecasts_comesOutAheadWhateverWins(uint256 priorSeed, uint256 one, uint256 two) public {
+        uint64 price = uint64(bound(priorSeed, 5e16, 95e16));
+        uint256 market = _newMarket(1000 * ONE, price, 100);
+        uint256 potId = _openPot(market, 1000 * ONE);
+        uint32 a = _commit(potId, alice, uint32(bound(one, 0, 1e4)));
+        uint32 b = _commit(potId, alice, uint32(bound(two, 0, 1e4)));
+        _commit(potId, bob, _priceOf(market)); // a third item, so that the pot is scored
+        vm.warp(block.timestamp + 1 days);
+
+        uint256 snapshot = vm.snapshotState();
+        uint64[2] memory got;
+        for (uint8 outcome = 1; outcome <= 2; ++outcome) {
+            _resolve(market, outcome);
+            _score(potId);
+            uint64 before = _cash(alice.addr);
+            pots.claim(potId, a);
+            pots.claim(potId, b);
+            got[outcome - 1] = _cash(alice.addr) - before;
+            vm.revertToState(snapshot);
+        }
+        assertFalse(got[0] > 2 * STAKE && got[1] > 2 * STAKE, "ahead if YES and ahead if NO");
+        // the average at the prior's odds, times 1e4; each payment may be rounded in the item's favour by one unit
+        uint256 m = _priceOf(market);
+        assertLe(m * got[0] + (1e4 - m) * got[1], 1e4 * (2 * uint256(STAKE) + 2), "a loss at the prior's own odds");
     }
 
     /// @dev Whatever is sent and whatever wins, the pot pays every item and every funder and still covers the seed.

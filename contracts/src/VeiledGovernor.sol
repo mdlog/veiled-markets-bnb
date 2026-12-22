@@ -24,6 +24,7 @@ contract VeiledGovernor {
 
     bytes4 internal constant SET_PAUSED = bytes4(keccak256("setPaused(bool)"));
     bytes4 internal constant SET_RESOLVER = bytes4(keccak256("setResolver(address,bool)"));
+    bytes4 internal constant SET_FEED = bytes4(keccak256("setFeed(address,bool)"));
     bytes4 internal constant TRANSFER_OWNERSHIP = bytes4(keccak256("transferOwnership(address)"));
     bytes4 internal constant RENOUNCE_OWNERSHIP = bytes4(keccak256("renounceOwnership()"));
     bytes4 internal constant ACCEPT_OWNERSHIP = bytes4(keccak256("acceptOwnership()"));
@@ -79,17 +80,21 @@ contract VeiledGovernor {
     /// @notice How long a call to `target` with `data` has to wait.
     function delayOf(address target, bytes calldata data) public view returns (uint64) {
         bytes4 selector = data.length >= 4 ? bytes4(data[:4]) : bytes4(0);
-        bool long = target == address(this) || selector == SET_RESOLVER || selector == TRANSFER_OWNERSHIP
-            || selector == RENOUNCE_OWNERSHIP;
+        // A feed decides new price markets as a resolver decides new markets, so both lists wait the long delay.
+        bool long = target == address(this) || selector == SET_RESOLVER || selector == SET_FEED
+            || selector == TRANSFER_OWNERSHIP || selector == RENOUNCE_OWNERSHIP;
         return long ? registryDelay : delay;
     }
 
     /// @notice Queues a call. Its target, its data and the moment it becomes runnable are public from here on.
     function schedule(address target, bytes calldata data, bytes32 salt) external returns (bytes32 id) {
         if (msg.sender != admin) revert NotAllowed();
-        if (target == address(0) || data.length < 4) revert BadParams();
+        // A call to an address without code would "succeed" and change nothing.
+        if (target.code.length == 0 || data.length < 4) revert BadParams();
         id = idOf(target, data, salt);
-        if (readyAt[id] != 0) revert AlreadyScheduled();
+        // A call whose time to run has passed does not keep its place.
+        uint64 was = readyAt[id];
+        if (was != 0 && block.timestamp <= was + GRACE) revert AlreadyScheduled();
         uint64 at = uint64(block.timestamp) + delayOf(target, data);
         readyAt[id] = at;
         emit Scheduled(id, target, data, salt, at);
