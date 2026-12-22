@@ -3,7 +3,7 @@
 //   DEMO_TRADER=1    place a small random order now and then, so batches keep clearing (disclosed in the README)
 //   FAUCET=1         serve POST /faucet: a little test BNB for wallets that have none
 //   SERVER=0         no HTTP server at all
-import { connect, loadKey, log, network, rpcUrl } from './chain.js'
+import { connect, loadKey, log, network, rpcUrls } from './chain.js'
 import { tick } from './keeper.js'
 import { rollPriceRounds } from './rounds.js'
 import { demoTrade } from './demo-trader.js'
@@ -11,7 +11,7 @@ import { drainFaucet, startServer, status } from './server.js'
 
 const ctx = connect(loadKey())
 const every = Number(process.env.TICK_SECONDS ?? 4) * 1000
-log(`keeper ${ctx.address} on ${network} (${rpcUrl}), markets ${ctx.deployment.markets}`)
+log(`keeper ${ctx.address} on ${network} (${rpcUrls.join(', ')}), markets ${ctx.deployment.markets}`)
 if (process.env.SERVER !== '0') startServer(ctx)
 
 let stopping = false

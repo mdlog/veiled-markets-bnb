@@ -18,8 +18,8 @@ import {MockUSDC, MockCUSDC, MockFeed} from "../test/mocks/Mocks.sol";
 ///         ADMIN and GUARDIAN name the governor's two keys; both default to the deployer, which is what a testnet
 ///         has. On mainnet ADMIN is a multisig and GUARDIAN a separate key.
 ///
-///         BSC testnet:  forge script script/Deploy.s.sol --rpc-url bsc_testnet --account <keystore> --broadcast
-///         Local anvil:  forge script script/Deploy.s.sol --rpc-url anvil --private-key <anvil key> --broadcast
+///         BSC testnet:  scripts/deploy-testnet.sh   (reads the key from a file, deploys, verifies on Sourcify)
+///         Local anvil:  scripts/local.sh
 contract Deploy is Script {
     // Zama's confidential USDC on BSC testnet (ERC-7984 wrapper of USDCMock, registry 0x84c5...Db43).
     address internal constant BSC_TESTNET_CUSDC = 0xbD875FBC6048461f703691793049Da082CeF9e78;
@@ -36,12 +36,17 @@ contract Deploy is Script {
     uint64 internal constant REGISTRY_DELAY = 7 days;
 
     function run() external {
-        address admin = vm.envOr("ADMIN", msg.sender);
-        address guardian = vm.envOr("GUARDIAN", msg.sender);
+        // The deployer is the key in DEPLOYER_KEY when it is set (so that a key never has to be on a command line),
+        // and otherwise the key forge was started with.
+        uint256 key = vm.envOr("DEPLOYER_KEY", uint256(0));
+        address deployer = key == 0 ? msg.sender : vm.addr(key);
+        address admin = vm.envOr("ADMIN", deployer);
+        address guardian = vm.envOr("GUARDIAN", deployer);
         address[] memory feeds = new address[](3);
         IConfidentialToken token;
 
-        vm.startBroadcast();
+        if (key == 0) vm.startBroadcast();
+        else vm.startBroadcast(key);
         if (block.chainid == 97) {
             token = IConfidentialToken(BSC_TESTNET_CUSDC);
             feeds[0] = BSC_TESTNET_BTC_USD;
@@ -59,8 +64,8 @@ contract Deploy is Script {
             revert("unsupported chain");
         }
 
-        VeiledMarkets markets = new VeiledMarkets(token, msg.sender);
-        ChainlinkResolver chainlink = new ChainlinkResolver(msg.sender, feeds);
+        VeiledMarkets markets = new VeiledMarkets(token, deployer);
+        ChainlinkResolver chainlink = new ChainlinkResolver(deployer, feeds);
         SealedCourt court = new SealedCourt(
             token,
             COURT_BOND,
@@ -69,7 +74,7 @@ contract Deploy is Script {
             COURT_DISPUTE_CEILING
         );
         VeiledLens lens = new VeiledLens(markets, chainlink, court);
-        EvidencePots pots = new EvidencePots(markets, msg.sender);
+        EvidencePots pots = new EvidencePots(markets, deployer);
         markets.setResolver(address(chainlink), true);
         markets.setResolver(address(court), true);
 

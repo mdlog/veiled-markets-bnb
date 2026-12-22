@@ -7,6 +7,7 @@ import {
   createPublicClient,
   createWalletClient,
   defineChain,
+  fallback,
   getContract,
   http,
   type Address,
@@ -56,8 +57,24 @@ const local = defineChain({
   rpcUrls: { default: { http: ['http://127.0.0.1:8545'] } },
 })
 
-export const rpcUrl =
-  process.env.RPC_URL ?? (network === 'local' ? 'http://127.0.0.1:8545' : 'https://bsc-testnet.bnbchain.org')
+/** Public endpoints of BNB Smart Chain testnet, the same the web app falls back over. */
+const TESTNET_RPCS = [
+  'https://bsc-testnet.bnbchain.org',
+  'https://data-seed-prebsc-1-s1.bnbchain.org:8545',
+  'https://bsc-testnet-rpc.publicnode.com',
+]
+
+/**
+ * The endpoints the keeper uses, in order: `RPC_URL` (one, or several separated by commas), then on the test network
+ * the public ones. A call that fails on one endpoint is tried on the next, so one provider going down does not stop
+ * the keeper.
+ */
+export const rpcUrls: string[] = [
+  ...(process.env.RPC_URL ?? '').split(',').map((u) => u.trim()).filter(Boolean),
+  ...(network === 'local' ? (process.env.RPC_URL ? [] : ['http://127.0.0.1:8545']) : TESTNET_RPCS),
+].filter((u, i, all) => all.indexOf(u) === i)
+/** The first endpoint: what the logs name and what the Zama SDK reads the chain through. */
+export const rpcUrl = rpcUrls[0]!
 
 export function loadDeployment(): Deployment {
   const chainId = network === 'local' ? 31337 : 97
@@ -95,17 +112,25 @@ export function loadKey(): Hex {
 export function connect(key: Hex, deployment = loadDeployment()) {
   const account = privateKeyToAccount(key)
   const chain = network === 'local' ? local : viemBscTestnet
-  const transport = http(rpcUrl)
+  const transport = rpcUrls.length === 1 ? http(rpcUrl) : fallback(rpcUrls.map((url) => http(url)))
   const publicClient = createPublicClient({ chain, transport, pollingInterval: network === 'local' ? 100 : 1000 })
   const plain = createWalletClient({ account, chain, transport })
   // Half again as much gas as estimated: the estimate is made one block before the transaction runs, and what a
-  // batch costs can differ between the two (on a local node, even with the random numbers drawn).
+  // batch costs can differ between the two (on a local node, even with the random numbers drawn). Both ways of
+  // sending are wrapped: a contract's `write.*` goes through `writeContract`, which does not pass through an
+  // overridden `sendTransaction`.
+  const padded = (estimate: bigint) => (estimate * 3n) / 2n
   const walletClient = plain.extend(() => ({
     sendTransaction: (async (args: Parameters<typeof plain.sendTransaction>[0]) => {
       if (args.gas !== undefined) return plain.sendTransaction(args)
       const estimate = await publicClient.estimateGas({ ...(args as object), account: account.address } as never)
-      return plain.sendTransaction({ ...args, gas: (estimate * 3n) / 2n } as never)
+      return plain.sendTransaction({ ...args, gas: padded(estimate) } as never)
     }) as typeof plain.sendTransaction,
+    writeContract: (async (args: Parameters<typeof plain.writeContract>[0]) => {
+      if (args.gas !== undefined) return plain.writeContract(args)
+      const estimate = await publicClient.estimateContractGas({ ...(args as object), account: account.address } as never)
+      return plain.writeContract({ ...args, gas: padded(estimate) } as never)
+    }) as typeof plain.writeContract,
   }))
 
   const fheChain = (network === 'local' ? { ...fheAnvil, ...LOCAL_STACK, network: rpcUrl } : { ...fheBscTestnet, network: rpcUrl }) as FheChain

@@ -158,6 +158,19 @@ scripts/local.sh
 On a local node the app's burner wallet is funded by the node, so no browser wallet is needed. `npm run dev` without
 `VITE_API=chain` runs the app on an in-memory mock, for design work.
 
+## Deploy to BNB Smart Chain testnet
+
+```sh
+# the deployer's key in ~/.veiled-markets-bnb/keeper.key (chmod 600), with a little test BNB
+scripts/deploy-testnet.sh                   # deploys, verifies every source on Sourcify, writes deployments/97.json
+(cd keeper && NETWORK=bsc-testnet npm run seed)      # the first markets
+(cd keeper && NETWORK=bsc-testnet PRICE_ROUNDS=1 npm start)
+```
+
+`ADMIN` and `GUARDIAN` name the governor's two roles (both default to the deployer) and `COURT_DISPUTE_WINDOW` the
+seconds a court count can be disputed (default a day). The keeper falls back over three public RPC endpoints; put
+your own first with `RPC_URL`.
+
 ## Tests
 
 ```sh
@@ -191,6 +204,7 @@ to be true before real money, in order:
 4. **A multisig as the governor's admin.** The queue, its delays and the pause-only guardian are in place and
    tested; on testnet both keys are still the deployer's.
 5. **Keeper redundancy.** Every step is public, so more than one independent keeper can run; fees could reward them.
+   One keeper already survives the loss of an RPC provider.
 6. **Limits found in testing:** a transaction fills at most four orders (encrypted-compute limit), so a very large
    batch is filled over several transactions; the core contract has about 0.7 KB of code size left.
 

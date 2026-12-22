@@ -30,7 +30,7 @@ design does not have (a zero-knowledge pool, a relayer, an AI judge).
 |---|---|---|---|
 | GOV-1 | The owner is a multisig | Open | The owner of every owned contract is `VeiledGovernor`; its admin is one deployer key on testnet. `Deploy.s.sol` takes `ADMIN` and `GUARDIAN`, so a multisig is a deployment setting, not a code change |
 | GOV-2, GOV-5 | Settings that touch money or outcomes wait for a timelock | Met | `VeiledGovernor`: a feed change and the pots' seed wait 72 hours, the resolver allowlist, the governor's own roles and any move of ownership wait 7 days; the contract refuses shorter delays at deployment. `test_aChange_waitsItsDelay_thenAnyoneCanRunIt`, `test_theResolverAllowlist_waitsSevenDays`, `test_roles_changeOnlyThroughTheQueue_afterSevenDays`, `test_ownership_leavesOnlyThroughTheQueue_afterSevenDays`, `test_handover_theGovernorOwnsEverything_andTheDeployerCanDoNothing`. Only pausing entries and lifting that pause are immediate. There is no upgrade to time-lock: no proxy |
-| GOV-3 | Verified builds | Open until deployment | `bytecode_hash = "none"` and pinned compiler settings make the build repeatable; verification on Sourcify is a step of the deployment |
+| GOV-3 | Verified builds | Open until deployment | `bytecode_hash = "none"` and pinned compiler settings make the build repeatable. `scripts/deploy-testnet.sh` deploys and then verifies every contract on Sourcify, and fails if one is not verified; it has not run on the test network yet |
 | GOV-4 | Roles are split and narrow; the keeper has no power an anonymous wallet lacks | Met | Admin (queues changes), guardian (pauses entries and cancels a queued call, nothing else: `test_theGuardian_pausesAtOnce_andCannotLiftIt`, `test_theGuardian_cancelsAScheduledCall_butNotAChangeOfRoles`), keeper (no role: every call it makes is open to anyone). No key that can change a setting needs to sit on a server |
 | GOV-6 | The admin cannot name a winner | Met | No such function exists. A market keeps the resolver it was created with, and a price question keeps its feed and strike: the two allowlists gate new markets only |
 | GOV-7 | No key can pause, delay or block an exit | Met | `test_pause_stopsNewOrdersAndMarkets_butNotExits`: cancelling, sealing, clearing, settling, resolving and redeeming all run while paused |
@@ -140,7 +140,7 @@ Does not apply: a trader signs and sends every transaction. There is no relayer 
 | ID | Requirement | Here | Evidence, or what is missing |
 |---|---|---|---|
 | OPS-1 | Published service targets | Open | The keeper serves `/health`; nothing is measured over time |
-| OPS-3 | More than one RPC provider | Part | The app falls back over three public endpoints. The keeper uses one |
+| OPS-3 | More than one RPC provider | Met | The app and the keeper each fall back over three public endpoints, after an own one if it is set (`keeper/src/chain.ts`; checked with a dead first endpoint) |
 | OPS-7 | Every keeper action stays open to anyone; a second keeper runs | Part | All public and tested; the app has a button for each. One keeper |
 | REL-1 | Releases are built by CI from a tagged commit | Part | CI builds and tests every push. Deployments are made from a working copy |
 | REL-3 | Every user action has an end-to-end run on record | Part | On a local chain: `keeper/src/e2e.ts`. On BSC testnet: after deployment |
@@ -172,10 +172,10 @@ the same broadcast.
 
 1. Evidence pots, disputes and the governor's queue in the web app; a public board of opened forecasts (EVD-10).
 2. Deployment to BSC testnet with verified sources (GOV-3) and an end-to-end run on record (REL-3).
-3. A second RPC for the keeper (OPS-3).
 
 Done since the first version of this document (22 December 2026): evidence pots, the governor with its delays and
-pause-only guardian, the court's dispute round.
+pause-only guardian, the court's dispute round, our own review of the contracts with its fixes, a market's times tied
+to its resolver, fallback RPC endpoints for the keeper, a deploy script that verifies sources.
 
 Not planned for this version, and said so: an external audit, a bug bounty, a multisig of outside signers, launch
 caps, a cost ledger for refunds at cost, legal work. Each needs people or money a hackathon build does not have, and
