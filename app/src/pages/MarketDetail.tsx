@@ -60,8 +60,12 @@ function Header({ market, now }: { market: Market; now: number }) {
         <Tile icon={<TrendingUp className="h-3 w-3" />} label="Volume" sub={`${market.clearedBatches} batches cleared`}>
           {formatCompact(market.volume)} <span className="text-xs font-normal text-muted">USDC</span>
         </Tile>
-        <Tile icon={<Clock className="h-3 w-3" />} label={next ? next.label : market.outcome === 'open' ? 'Status' : 'Outcome'} sub={phase === 'trading' ? 'then it waits for its answer' : undefined}>
-          {next ? formatDuration(next.at - now) : market.outcome === 'open' ? 'Ready' : market.outcome.toUpperCase()}
+        <Tile
+          icon={<Clock className="h-3 w-3" />}
+          label={next ? next.label : market.outcome === 'open' ? 'Status' : 'Outcome'}
+          sub={phase === 'trading' ? 'then it waits for its answer' : !next && market.outcome === 'open' && market.resolver.kind === 'chainlink' ? 'up to an hour after its time' : undefined}
+        >
+          {next ? formatDuration(next.at - now) : market.outcome === 'open' ? (market.resolver.kind === 'chainlink' ? 'Feed pending' : market.resolver.tally ? 'Counted' : 'Counting') : market.outcome.toUpperCase()}
         </Tile>
         <Tile icon={<Users className="h-3 w-3" />} label="In the open batch" sub="their orders are sealed">
           {market.openBatch.traders} <span className="text-xs font-normal text-muted">{market.openBatch.traders === 1 ? 'trader' : 'traders'}</span>

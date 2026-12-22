@@ -209,7 +209,7 @@ export default function Docs() {
   ]
 
   return (
-    <AppShell>
+    <AppShell offline>
       <div className="grid grid-cols-1 gap-10 text-text lg:grid-cols-[240px_minmax(0,1fr)]">
         <aside className="hidden lg:block">
           <nav aria-label="Table of contents" className="sticky top-28 max-h-[calc(100vh-8rem)] overflow-y-auto pb-6 pr-2">
@@ -316,6 +316,10 @@ export default function Docs() {
               ]}
             />
             <P>The price chart on a market page has one point per cleared batch. Between batches the price does not move.</P>
+            <P>
+              A market may charge a fee of at most 2%. <B>The fee is charged on buys only, never on sells</B>, and redeeming carries no fee either. It goes to the market’s
+              noise fund, the money that pays for the blur.
+            </P>
           </section>
 
           <section className="mb-16">
@@ -342,7 +346,7 @@ export default function Docs() {
               random part of the shares it holds. Nobody can decrypt its order, its shares or its cash.
             </P>
             <P>
-              The money behind it is the <B>noise fund</B>. The market’s creator pays for it (six times the blur), trading fees are added to it, and it goes back to the
+              The money behind it is the <B>noise fund</B>. The market’s creator pays for it (six times the blur), the fees on buys are added to it, and it goes back to the
               creator when the market is over. In a simulation of 1,500 batches under four price paths, 25 runs each, a fund of six times the blur never failed to pay for
               its order. If it ever cannot pay, the batch’s totals are replaced by zeros before anything is opened, and the batch is refunded. Totals without noise are
               never decrypted.
@@ -369,8 +373,8 @@ export default function Docs() {
                   Chainlink price
                 </p>
                 <p className="text-[13px] leading-relaxed text-text">
-                  For questions like “BTC above X at time T”. Anyone submits the feed’s round that was live at T, and the contract checks that it is the right one. No votes,
-                  no operator.
+                  For questions like “BTC above X at time T”. Anyone submits the Chainlink feed’s round that was live at T, and the contract checks that it is the right one.
+                  No votes, no operator.
                 </p>
               </div>
               <div className="rounded-xl border border-lamp/25 bg-lamp/[0.04] p-4">
@@ -384,6 +388,11 @@ export default function Docs() {
                 </p>
               </div>
             </div>
+            <P>
+              <B>A price market can take up to an hour to resolve after its time.</B> That a round was the live one at T can only be proved once the feed has reported again
+              after T, and Chainlink’s feeds on BNB Smart Chain testnet report every 30 seconds to 60 minutes. For the same reason the recurring price rounds (will BTC be
+              above its price now, at the top of the next hour?) are hourly, not every few minutes.
+            </P>
             <P>
               Below the court’s quorum, or on a tie, every voter is refunded and the market is <B>INVALID</B>. INVALID pays Yes holders the last price and No holders the
               rest, so nobody loses everything to a question that could not be answered.
@@ -410,10 +419,14 @@ export default function Docs() {
             {apiKind === 'mock' && (
               <Callout tone="warn">You are looking at the demo: the data is kept in this browser and these addresses are placeholders. On the testnet build they are the deployed contracts.</Callout>
             )}
-            <Table
-              head={['Contract', 'Address', 'What it does']}
-              rows={contracts.map(([name, address, what]) => [<B key="n">{name}</B>, <Address key="a" value={address} />, what])}
-            />
+            {api.unavailable ? (
+              <Callout tone="warn">{api.unavailable} The addresses will be listed here once the contracts are on chain.</Callout>
+            ) : (
+              <Table
+                head={['Contract', 'Address', 'What it does']}
+                rows={contracts.map(([name, address, what]) => [<B key="n">{name}</B>, <Address key="a" value={address} />, what])}
+              />
+            )}
             <P>Built with Zama FHEVM, Chainlink price feeds and OpenZeppelin Confidential Contracts.</P>
           </section>
 

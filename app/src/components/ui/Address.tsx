@@ -32,10 +32,16 @@ export function Address({ value, kind = 'address', copy = true, className }: { v
   const href = kind === 'tx' ? txUrl(api.explorer, value) : addressUrl(api.explorer, value)
   return (
     <span className={cn('inline-flex items-center gap-1', className)}>
-      <a href={href} target="_blank" rel="noopener noreferrer" title={value} className="cipher inline-flex items-center gap-1 text-day hover:underline">
-        {shortAddress(value)}
-        <ExternalLink aria-hidden className="h-3 w-3 opacity-70" />
-      </a>
+      {api.explorer ? (
+        <a href={href} target="_blank" rel="noopener noreferrer" title={value} className="cipher inline-flex items-center gap-1 text-day hover:underline">
+          {shortAddress(value)}
+          <ExternalLink aria-hidden className="h-3 w-3 opacity-70" />
+        </a>
+      ) : (
+        <span title={value} className="cipher text-day">
+          {shortAddress(value)}
+        </span>
+      )}
       {copy && <CopyButton value={value} label={kind === 'tx' ? 'Copy transaction hash' : 'Copy address'} />}
     </span>
   )

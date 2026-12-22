@@ -7,6 +7,7 @@ import { api, NO_HANDLE, type Handle, type Market, type Position, type Sealed } 
 import { formatDateTime, formatUnits, formatUsdc, shortAddress, shortHandle } from '@/lib/format'
 import type { Receipt } from '@/lib/receipts'
 import { revealHandles, useSealedNumber } from '@/lib/reveal'
+import { connectWallet } from '@/lib/wallet-ui'
 import { SealedValue } from '../SealedValue'
 import { Address, CopyButton } from '../ui/Address'
 import { Button, HandPanel, RecordPanel, Seam } from '../ui/kit'
@@ -165,7 +166,7 @@ export function ChainSees({ market, position, receipt }: { market: Market; posit
           <p className="mx-auto max-w-md text-sm leading-relaxed text-text">
             Connect a wallet and this panel shows your own order twice: the four encrypted amounts the chain stores, and the numbers only you can decrypt.
           </p>
-          <button type="button" onClick={() => wallet.connect()} className="btn-primary mt-4 text-sm">
+          <button type="button" onClick={() => connectWallet(wallet)} className="btn-primary mt-4 text-sm">
             Connect wallet
           </button>
         </div>

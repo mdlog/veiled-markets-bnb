@@ -11,6 +11,7 @@ import { phaseOf } from '@/lib/market'
 import { addReceipt, useLastReceipt } from '@/lib/receipts'
 import { useSealedNumber } from '@/lib/reveal'
 import { useAction } from '@/lib/useAction'
+import { connectWallet } from '@/lib/wallet-ui'
 import { ActionButton } from '../ActionButton'
 import { PrivacyMeter } from '../PrivacyMeter'
 import { SealedValue } from '../SealedValue'
@@ -177,7 +178,7 @@ export function OrderPanel({ market, batches, position, now }: { market: Market;
         </div>
         <div className="flex items-baseline justify-between gap-3">
           <dt className="text-muted">
-            <Tooltip content="The fee is taken from buys only. It goes to the market's noise fund, the money that pays for the blur.">
+            <Tooltip content="The fee is charged on buys only, never on sells. It goes to the market's noise fund, the money that pays for the blur.">
               <span className="cursor-help underline decoration-dotted underline-offset-2">Fee ({formatPct(market.feeBps / 10_000, market.feeBps % 100 === 0 ? 0 : 1)} on buys)</span>
             </Tooltip>
           </dt>
@@ -204,7 +205,7 @@ export function OrderPanel({ market, batches, position, now }: { market: Market;
             {market.outcome === 'open' ? 'No new orders are taken. The market is waiting for its answer.' : 'No new orders are taken. If you hold shares, redeem them under Your position.'}
           </Notice>
         ) : !wallet.connected ? (
-          <button type="button" onClick={() => wallet.connect()} className="btn-primary w-full">
+          <button type="button" onClick={() => connectWallet(wallet)} className="btn-primary w-full">
             Connect wallet to trade
           </button>
         ) : !wallet.rightChain ? (

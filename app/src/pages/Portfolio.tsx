@@ -6,16 +6,18 @@ import { AmountDialog } from '@/components/AmountDialog'
 import { AppShell, PageHeading } from '@/components/AppShell'
 import { EmptyState } from '@/components/EmptyState'
 import { SealedValue } from '@/components/SealedValue'
+import { GasButton } from '@/components/WalletButton'
 import { Address } from '@/components/ui/Address'
 import { Button, VisibilityTag } from '@/components/ui/kit'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { Tooltip } from '@/components/ui/Tooltip'
-import { api, NO_HANDLE, type Market, type Position } from '@/lib/api'
+import { api, LOW_GAS, NO_HANDLE, type Market, type Position } from '@/lib/api'
 import { formatBnb, formatCents, formatUsdc } from '@/lib/format'
 import { payoutPerShare, statusOf } from '@/lib/market'
 import { keepReadable, revealHandles, useSealedNumber } from '@/lib/reveal'
 import { useNow } from '@/lib/time'
 import { usePageTitle } from '@/lib/usePageTitle'
+import { connectWallet } from '@/lib/wallet-ui'
 
 const times = (shares: bigint, price: number) => (shares * BigInt(Math.round(price * 1e6))) / 1_000_000n
 const held = (p: Position) => p.yes.handle !== NO_HANDLE || p.no.handle !== NO_HANDLE
@@ -98,7 +100,10 @@ function WalletCard() {
             <VisibilityTag kind="public" label="Public" />
           </div>
           <p className="mt-3 font-display text-3xl tabular-nums text-white">{balances ? formatBnb(balances.bnb) : '—'}</p>
-          <p className="mt-2 text-xs leading-relaxed text-muted">Pays for transactions. Test BNB comes from the BNB Chain faucet.</p>
+          <p className="mt-2 text-xs leading-relaxed text-muted">
+            Pays for transactions. {!api.explorer ? 'On a local node this is the node’s own coin, and the node tops the wallet up.' : wallet.requestGas ? 'Test BNB comes from this app’s faucet, or from the BNB Chain faucet.' : 'Test BNB comes from the BNB Chain faucet.'}
+          </p>
+          {balances && balances.bnb < LOW_GAS && wallet.rightChain && <GasButton wallet={wallet} className="mt-3" />}
         </div>
 
         <div className="p-5 sm:p-6">
@@ -227,7 +232,7 @@ export default function Portfolio() {
           title="Connect a wallet"
           subtitle="Your shares and balances are read from the chain for the wallet you connect. Nothing is stored about you on a server."
           action={
-            <button type="button" onClick={() => wallet.connect()} className="btn-primary text-sm">
+            <button type="button" onClick={() => connectWallet(wallet)} className="btn-primary text-sm">
               Connect wallet
             </button>
           }

@@ -12,6 +12,7 @@ import { BLUR_TABLE } from '@/lib/privacy'
 import { nowSeconds } from '@/lib/time'
 import { useAction } from '@/lib/useAction'
 import { usePageTitle } from '@/lib/usePageTitle'
+import { connectWallet } from '@/lib/wallet-ui'
 
 const HOUR = 3600
 const DAY = 86400
@@ -180,7 +181,7 @@ export default function CreateMarket() {
                   <Activity className="h-4 w-4 text-day" />
                   Chainlink price
                 </span>
-                <span className="mt-1.5 block text-xs leading-relaxed text-text">For questions about a price. A Chainlink feed is read on chain at a set time. Nobody votes.</span>
+                <span className="mt-1.5 block text-xs leading-relaxed text-text">For questions about a price. The market resolves from a Chainlink feed: the price it showed at a set time. Nobody votes. The answer can take up to an hour after that time.</span>
               </button>
               <button type="button" role="radio" aria-checked={kind === 'court'} onClick={() => setKind('court')} className={cn('rounded-xl border p-4 text-left transition-all duration-200', kind === 'court' ? 'border-lamp/50 bg-lamp/[0.06]' : 'border-white/[0.06] bg-white/[0.02] hover:border-lamp/25')}>
                 <span className="flex items-center gap-2 text-sm font-semibold text-white">
@@ -200,7 +201,7 @@ export default function CreateMarket() {
               </Field>
 
               {kind === 'chainlink' ? (
-                <Field label="Price is read at" htmlFor="read" error={show('resolveTime')} hint="When trading ends, or later.">
+                <Field label="Price is read at" htmlFor="read" error={show('resolveTime')} hint="When trading ends, or later. The answer can take up to an hour after this time, because the feed must report once more first: leave at least two hours before the deadline.">
                   {time(resolveTime, setResolveTime, 'read', !!show('resolveTime'))}
                 </Field>
               ) : (
@@ -264,7 +265,7 @@ export default function CreateMarket() {
               <Chips label="Batch length" value={batchSeconds} onChange={setBatchSeconds} options={BATCH_CHOICES.map((c) => ({ value: c.seconds, label: c.label }))} />
             </Field>
 
-            <Field label={`Fee on buys: ${formatPct(feeBps / 10_000, 1)}`} htmlFor="fee" error={show('feeBps')} hint="At most 2%. The fee is taken from buys and goes to the noise fund, so it comes back to you with the fund when the market ends.">
+            <Field label={`Fee on buys: ${formatPct(feeBps / 10_000, 1)}`} htmlFor="fee" error={show('feeBps')} hint="At most 2%. The fee is charged on buys only, never on sells. It goes to the noise fund, so it comes back to you with the fund when the market ends.">
               <input id="fee" type="range" min={0} max={LIMITS.maxFeeBps} step={10} value={feeBps} onChange={(e) => setFeeBps(Number(e.target.value))} className="w-full accent-[#c9a84c]" />
             </Field>
           </Section>
@@ -313,7 +314,7 @@ export default function CreateMarket() {
               )}
 
               {!wallet.connected ? (
-                <button type="button" onClick={() => wallet.connect()} className="btn-primary mt-4 flex w-full items-center justify-center gap-2 text-sm">
+                <button type="button" onClick={() => connectWallet(wallet)} className="btn-primary mt-4 flex w-full items-center justify-center gap-2 text-sm">
                   <WalletIcon className="h-4 w-4" />
                   Connect wallet
                 </button>

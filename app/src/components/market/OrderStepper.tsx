@@ -103,6 +103,7 @@ export function OrderStepper({
       <ol>
         <Row state={rowState(0)} title="Encrypting">
           Your browser turns the order into four encrypted amounts and one proof that they are well formed.
+          {stage === 'encrypting' && <span data-testid="encrypting-note"> This can take a few seconds the first time, while the encryption keys load.</span>}
         </Row>
         <Row state={rowState(1)} title="Confirm in wallet">
           The transaction names your wallet and this market. The amounts in it are ciphertext.

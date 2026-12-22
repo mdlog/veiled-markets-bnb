@@ -44,7 +44,7 @@ export function Hero({ markets, loading }: { markets: Market[]; loading: boolean
         <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-yes-400 opacity-60" />
         <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-yes-400" />
       </span>
-      {demoData ? `Demo data · built for ${api.chainName}` : `Live on ${api.chainName}`}
+      {demoData ? `Demo data · built for ${api.chainName}` : api.unavailable ? `Not deployed on ${api.chainName} yet` : `Live on ${api.chainName}`}
     </>
   )
   const pillClass =
@@ -61,7 +61,7 @@ export function Hero({ markets, loading }: { markets: Market[]; loading: boolean
       <div className="relative">
         <Container className="grid items-center gap-10 lg:min-h-[620px] lg:grid-cols-12 lg:gap-10">
           <div className="relative z-10 lg:col-span-6">
-            {demoData ? (
+            {demoData || api.unavailable || !api.explorer ? (
               <motion.p {...rise(0)} className={pillClass}>
                 {pill}
               </motion.p>

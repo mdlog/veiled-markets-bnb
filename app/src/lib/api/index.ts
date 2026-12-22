@@ -1,7 +1,8 @@
 // The one door between the pages and the data. Pages and components import from '@/lib/api' and nothing below it.
 //
 //   VITE_API=mock   (default) the in-memory implementation: sample markets whose batches really advance.
-//   VITE_API=chain  BNB Smart Chain testnet (./chain, loaded only then).
+//   VITE_API=chain  a real network (./chain, loaded only then): BNB Smart Chain testnet, or with VITE_NETWORK=local
+//                   a node prepared by scripts/local.sh.
 //
 // The choice is made once, when the module loads. Both implementations are separate chunks, so a chain build does not
 // ship the mock and a mock build does not ship the wallet and encryption libraries.

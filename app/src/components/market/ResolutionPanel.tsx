@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { api, type Market, type Resolver } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { formatAgo, formatDateTime, formatDuration, formatUsd, formatUsdc } from '@/lib/format'
+import { connectWallet } from '@/lib/wallet-ui'
 import { ActionButton } from '../ActionButton'
 import { SealedValue } from '../SealedValue'
 import { Address } from '../ui/Address'
@@ -29,11 +30,14 @@ function OutcomeBanner({ market }: { market: Market }) {
 function ChainlinkResolution({ market, r, now }: { market: Market; r: Chainlink; now: number }) {
   const feeds = api.useFeeds().data
   const feed = feeds?.find((f) => f.address.toLowerCase() === r.feedAddress.toLowerCase())
+  // The price at the set time is the feed's last report before it. That it was the last one can only be shown once
+  // the feed has reported again, so the answer comes with the feed's next report after the time.
+  const reported = feed !== undefined && feed.updatedAt > r.resolveTime
   return (
     <>
       <p className="mb-3 text-sm leading-relaxed text-text">
-        A Chainlink price feed decides this market. At the set time anyone can read the feed on chain: above the strike is YES, otherwise NO. Nobody votes and nobody can
-        choose the answer.
+        This market resolves from a Chainlink price feed: the price the feed showed at the set time. Above the strike is YES, otherwise NO. Nobody votes and nobody can
+        choose the answer. It can take up to an hour after that time, because the feed must report once more before the price at that time can be proved.
       </p>
       <dl className="divide-y divide-white/[0.04]">
         <Fact label="Feed">
@@ -50,13 +54,17 @@ function ChainlinkResolution({ market, r, now }: { market: Market; r: Chainlink;
         ) : (
           <>
             <Fact label="Price now">{feed ? `${formatUsd(feed.price)} · updated ${formatAgo(feed.updatedAt, now)}` : '—'}</Fact>
-            <Fact label={now < r.resolveTime ? 'Read in' : 'Status'}>{now < r.resolveTime ? formatDuration(r.resolveTime - now) : 'Ready to be read'}</Fact>
+            <Fact label={now < r.resolveTime ? 'Read in' : 'Status'}>
+              <span data-testid="feed-status">{now < r.resolveTime ? formatDuration(r.resolveTime - now) : reported ? 'The feed has reported: ready to resolve' : 'Waiting for the feed’s next report'}</span>
+            </Fact>
           </>
         )}
       </dl>
       {market.outcome === 'open' && now >= r.resolveTime && (
         <Notice tone="info" className="mt-3">
-          The time has passed. The keeper reads the feed and resolves the market. If it does not, the step is under “Keeper offline?” below.
+          {reported
+            ? 'The time has passed and the feed has reported again. The keeper submits the price and resolves the market. If it does not, the step is under “Keeper offline?” below.'
+            : 'The time has passed. The market resolves after the feed’s next report, which can take up to an hour. The keeper then submits the price. If it does not, the step is under “Keeper offline?” below.'}
         </Notice>
       )}
     </>
@@ -151,7 +159,7 @@ function CourtResolution({ market, r, now }: { market: Market; r: Court; now: nu
             What is public: that your wallet voted, and when. Not how.
           </p>
           {!wallet.connected ? (
-            <button type="button" onClick={() => wallet.connect()} className="btn-primary mt-3 w-full text-sm">
+            <button type="button" onClick={() => connectWallet(wallet)} className="btn-primary mt-3 w-full text-sm">
               Connect wallet to vote
             </button>
           ) : (
@@ -173,6 +181,10 @@ function CourtResolution({ market, r, now }: { market: Market; r: Court; now: nu
             <p className="mt-1.5 text-xs leading-relaxed text-text">Your ballot is in. The count is opened after voting closes, and then you can claim.</p>
           ) : mine.claimed ? (
             <p className="mt-1.5 text-xs leading-relaxed text-text">You have claimed.</p>
+          ) : market.outcome === 'open' ? (
+            <p className="mt-1.5 text-xs leading-relaxed text-text" data-testid="claim-waits">
+              The count is in, but it is not final yet. You can claim once the market has resolved.
+            </p>
           ) : (
             <>
               <p className="mt-1.5 text-xs leading-relaxed text-text">
@@ -191,9 +203,15 @@ function CourtResolution({ market, r, now }: { market: Market; r: Court; now: nu
       {market.outcome === 'open' && now < r.votingOpens && (
         <p className="mt-3 text-xs text-muted">Voting opens in {formatDuration(r.votingOpens - now)}, when trading has ended.</p>
       )}
-      {market.outcome === 'open' && now >= r.votingCloses && (
+      {market.outcome === 'open' && now >= r.votingCloses && !r.tally && (
         <Notice tone="info" className="mt-3">
           Voting has closed. The count is being opened. If that does not happen, the step is under “Keeper offline?” below.
+        </Notice>
+      )}
+      {market.outcome === 'open' && r.tally && (
+        <Notice tone="info" className="mt-3">
+          The count is in, but it is not the market’s answer yet: the court holds a count open to dispute for a while before it is final. The market resolves, and voters
+          are paid, after that.
         </Notice>
       )}
     </>

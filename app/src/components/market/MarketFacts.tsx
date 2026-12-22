@@ -20,7 +20,7 @@ export function MarketFacts({ market }: { market: Market }) {
       <dl className="divide-y divide-white/[0.04]">
         <Fact label={<Hint label="Liquidity" tip="The USDC the creator put into the pool that every batch trades against. More liquidity means an order moves the price less." />}>{formatUsdc(market.liquidity)}</Fact>
         <Fact label={<Hint label="Blur" tip="The size of the random order the noise fund adds to each side of every batch. Orders well below the blur are hidden in the batch totals." />}>{formatUsdc(market.blur)}</Fact>
-        <Fact label={<Hint label="Fee" tip="Taken from buys only. It goes to the noise fund, which pays for the blur." />}>{formatPct(market.feeBps / 10_000, market.feeBps % 100 === 0 ? 0 : 1)} on buys</Fact>
+        <Fact label={<Hint label="Fee" tip="Charged on buys only, never on sells. It goes to the noise fund, which pays for the blur." />}>{formatPct(market.feeBps / 10_000, market.feeBps % 100 === 0 ? 0 : 1)} on buys</Fact>
         <Fact label={<Hint label="Batch length" tip="How long a batch takes orders, counted from its first order." />}>{formatSpan(market.batchSeconds)}</Fact>
         <Fact label="Batches cleared">{market.clearedBatches}</Fact>
         <Fact label={<Hint label="Volume" tip="Everything bought in cleared batches, noise orders included." />}>{formatUsdc(market.volume)}</Fact>

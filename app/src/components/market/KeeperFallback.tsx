@@ -21,7 +21,7 @@ export function KeeperFallback({ market, position, now, open, onToggle }: { mark
     { key: 'seal', label: 'Seal the batch', hint: canSeal ? 'The open batch is ready.' : 'Nothing to seal right now.', enabled: canSeal, run: (id: number, onStep: OnStep) => api.sealBatch(id, onStep) },
     { key: 'clear', label: 'Clear the batch', hint: canClear ? `Batch #${market.sealedBatch?.id} is waiting for its totals.` : 'No batch is waiting.', enabled: canClear, run: (id: number, onStep: OnStep) => api.clearBatch(id, onStep) },
     { key: 'settle', label: 'Settle orders', hint: canSettle ? 'Your order can be credited.' : 'No order of yours is waiting.', enabled: canSettle, run: (id: number, onStep: OnStep) => api.settleOrders(id, onStep) },
-    { key: 'resolve', label: 'Resolve the market', hint: canResolve ? 'The answer can be read now.' : live ? 'Too early.' : 'Already resolved.', enabled: canResolve, run: (id: number, onStep: OnStep) => api.resolve(id, onStep) },
+    { key: 'resolve', label: 'Resolve the market', hint: canResolve ? (r.kind === 'chainlink' ? 'Works once the feed has reported after the market’s time.' : r.tally ? 'The count is in. Works once it is final.' : 'The count can be opened now.') : live ? 'Too early.' : 'Already resolved.', enabled: canResolve, run: (id: number, onStep: OnStep) => api.resolve(id, onStep) },
   ] as const
 
   return (

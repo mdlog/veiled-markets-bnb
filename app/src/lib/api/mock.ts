@@ -685,7 +685,7 @@ export function createMockApi(options: MockOptions = {}): MockApi {
     voters: 0,
   })
   const feedRules = (feed: Feed, strike: number, resolveTime: number) =>
-    `Resolves YES if the Chainlink ${feed.name} price feed on BNB Smart Chain reports a price above $${usd(strike, 2)} at ${utc(resolveTime)}. The price used is the feed round that is live at that moment. Resolves NO otherwise. If the feed cannot be read by the deadline, anyone can cancel the market as INVALID.`
+    `Resolves YES if the Chainlink ${feed.name} price feed on BNB Smart Chain reports a price above $${usd(strike, 2)} at ${utc(resolveTime)}. The price used is the feed round that is live at that moment. Resolves NO otherwise. The answer can be submitted once the feed has reported again after that time, which can take up to an hour. If the feed cannot be read by the deadline, anyone can cancel the market as INVALID.`
   const courtRules = (yesIf: string, source: string) =>
     `Resolves YES if ${yesIf} Source: ${source}. Bonded voters decide after trading ends; each ballot is encrypted and only the count is opened. If fewer than ${COURT.quorum} people vote, or the count is a tie, the market is INVALID and bonds are returned.`
 
@@ -711,11 +711,15 @@ export function createMockApi(options: MockOptions = {}): MockApi {
     s.settleAt = 0
   }
 
-  /** A short market on a feed: "will it be above the price now, a few minutes from now?" */
+  /**
+   * A price round, as the keeper opens them: "will it be above the price now, at the top of the next hour?" Rounds end
+   * on a multiple of their length and are hourly, because on chain a price market can take up to an hour to resolve.
+   */
   function openRound(feedAddress: Address, minutes: number, at: number, past = 0): MarketState | undefined {
     const feed = feedByAddress(feedAddress)
     if (!feed) return undefined
-    const resolveTime = Math.ceil((at + minutes * 60) / 300) * 300
+    const length = minutes * 60
+    const resolveTime = Math.ceil((at + length * 0.75) / length) * length
     const step = feed.price > 10_000 ? 50 : feed.price > 500 ? 1 : 0.05
     const strike = Math.round(feed.price / step) * step
     const s = open({
@@ -724,9 +728,9 @@ export function createMockApi(options: MockOptions = {}): MockApi {
       creator: traders[3],
       resolver: chainlink(feed, strike, resolveTime),
       createdAt: at - past,
-      tradingEnds: resolveTime - 120,
-      resolveBy: resolveTime + HOUR,
-      batchSeconds: 15,
+      tradingEnds: resolveTime - 300,
+      resolveBy: resolveTime + 6 * HOUR,
+      batchSeconds: 20,
       feeBps: 100,
       blurBits: 26,
       liquidity: usdc(500),
@@ -742,8 +746,8 @@ export function createMockApi(options: MockOptions = {}): MockApi {
   function sample() {
     const [btc, eth, bnb] = feeds
 
-    // 1. A live price round on BTC.
-    const round = openRound(btc.address, 14, t0, 9 * 60)
+    // 1. A live hourly price round on BTC.
+    const round = openRound(btc.address, 60, t0, 9 * 60)
     if (round) history(round, 20, t0 - 9 * 60, t0 - 50)
 
     // 2. BNB above a strike next week: an open market the wallet already holds YES in.

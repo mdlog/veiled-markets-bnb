@@ -22,8 +22,11 @@ export function statusOf(m: Market, now: number): { label: string; tone: StatusT
   }
   if (phase === 'trading') return { label: 'Open', tone: 'yes' }
   if (phase === 'voting') return { label: 'Court is voting', tone: 'gold' }
-  if (m.resolver.kind === 'chainlink') return { label: now < m.resolver.resolveTime ? 'Waiting for the feed' : 'Ready to resolve', tone: 'warn' }
-  return { label: now < m.resolver.votingOpens ? 'Voting opens soon' : 'Counting the votes', tone: 'warn' }
+  // After its time a price market still waits: the feed has to report once more before the answer can be proved.
+  if (m.resolver.kind === 'chainlink') return { label: now < m.resolver.resolveTime ? 'Waiting for its time' : 'Waiting for the feed', tone: 'warn' }
+  if (now < m.resolver.votingOpens) return { label: 'Voting opens soon', tone: 'warn' }
+  // A count is not the answer at once: on chain it can be disputed for a while before the market takes it over.
+  return { label: m.resolver.tally ? 'Counted, not final yet' : 'Counting the votes', tone: 'warn' }
 }
 
 export const resolverName = (m: Market) => (m.resolver.kind === 'chainlink' ? 'Chainlink price' : 'Sealed court')
@@ -43,7 +46,7 @@ export function nextMoment(m: Market, now: number): { label: string; at: number 
 export function timeLeftLabel(m: Market, now: number): string {
   if (m.outcome !== 'open') return 'Resolved'
   const next = nextMoment(m, now)
-  if (!next) return 'Ready to resolve'
+  if (!next) return m.resolver.kind === 'chainlink' ? 'Waiting for the feed' : m.resolver.tally ? 'Counted, not final yet' : 'Counting the votes'
   const left = formatDuration(next.at - now)
   return phaseOf(m, now) === 'trading' ? `${left} left` : `${next.label} ${left}`
 }

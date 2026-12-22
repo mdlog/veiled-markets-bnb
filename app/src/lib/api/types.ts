@@ -1,6 +1,6 @@
 // The seam between the pages and the chain. Pages and components import ONLY from '@/lib/api' (index.ts), never from
-// wagmi, viem or the Zama SDK. Two implementations satisfy this file: mock.ts (in-memory, for design work and tests)
-// and chain.ts (BNB Smart Chain testnet). Amounts are bigint in token base units: USDC and cUSDC have 6 decimals,
+// viem or the Zama SDK. Two implementations satisfy this file: mock.ts (in-memory, for design work and tests) and
+// chain.ts (BNB Smart Chain testnet or a local node, through lib/chain). Amounts are bigint in token base units: USDC and cUSDC have 6 decimals,
 // and a share is worth 1 USDC when its side wins, so shares use the same 6 decimals.
 
 export type Address = `0x${string}`
@@ -57,7 +57,10 @@ export type Resolver =
       quorum: number
       reward: bigint
       voters: number
-      /** Set once the count is opened. */
+      /**
+       * Set once the count is opened. On chain a count is not the answer at once: it can be disputed for a while, and
+       * the market takes it over (`outcome` leaves 'open') only once it is final. Voters are paid from then on.
+       */
       tally?: { yes: number; no: number; invalid: number; refunded: boolean }
     }
 
@@ -100,12 +103,33 @@ export interface Sealed {
 export interface Wallet {
   address?: Address
   connected: boolean
-  /** Connected to BNB Smart Chain testnet. */
+  /** Connected to the network this build runs on (true while no wallet is connected). */
   rightChain: boolean
+  /** Connects the wallet a visitor most likely means: a browser wallet if the page has one, else a burner wallet. */
   connect(): void
   disconnect(): void
   switchChain(): void
+
+  // ---- only an implementation with more than one kind of wallet sets these (chain.ts) ----
+  /** 'browser': an extension such as MetaMask signs. 'burner': a key made and kept in this browser, for test networks. */
+  kind?: 'browser' | 'burner'
+  /** "MetaMask", "Rabby", … or "Burner wallet". */
+  name?: string
+  /** A browser wallet was found on this page. */
+  hasBrowserWallet?: boolean
+  connectBrowser?(): void
+  connectBurner?(): void
+  /** Asks a faucet for a little gas. Present only where there is a faucet; throws an ActionError if it refuses. */
+  requestGas?(): Promise<void>
+  /**
+   * The encryption runtime (keys and WASM, loaded once a wallet connects): 'warming' while it loads, 'ready' when an
+   * order can be encrypted without the first-time wait, 'failed' if it could not load (an order will try again).
+   */
+  encryption?: 'warming' | 'ready' | 'failed'
 }
+
+/** Below this much gas token a wallet cannot be relied on to pay for a transaction, and a faucet will top it up. */
+export const LOW_GAS = 1_500_000_000_000_000n // 0.0015 BNB
 
 export interface Balances {
   /** Gas token. */
@@ -241,6 +265,12 @@ export interface Api {
 
   // ---- static facts ----
   readonly addresses: { markets: Address; token: Address; usdc: Address; chainlinkResolver: Address; court: Address }
-  readonly explorer: string // e.g. https://testnet.bscscan.com
+  /** The block explorer, e.g. https://testnet.bscscan.com. Empty where there is none (a local node): show no links. */
+  readonly explorer: string
   readonly chainName: string
+  /**
+   * Set when the contracts are not deployed on this build's network, as a sentence for the page. The app's frame
+   * shows it in place of every page; the hooks return empty lists and the actions throw it.
+   */
+  readonly unavailable?: string
 }

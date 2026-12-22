@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import { ArrowRight, RefreshCw } from 'lucide-react'
-import { apiKind, type Market } from '@/lib/api'
+import { api, apiKind, type Market } from '@/lib/api'
 import { formatCents, formatCompact, formatDuration, formatPct, formatSpan, formatUsdc } from '@/lib/format'
 import { resolverName, sealsIn, sortMarkets, timeLeftLabel } from '@/lib/market'
 import { useNow } from '@/lib/time'
@@ -31,7 +31,7 @@ export function LiveMarkets({ markets, loading, error, retry }: { markets: Marke
           id="markets-title"
           index="04"
           eyebrow="Markets"
-          title={apiKind === 'mock' ? 'Markets you can try now, on demo data.' : 'Markets trading now, on testnet.'}
+          title={apiKind === 'mock' ? 'Markets you can try now, on demo data.' : api.unavailable ? 'Markets, once the contracts are on chain.' : /local/i.test(api.chainName) ? 'Markets trading now, on a local node.' : 'Markets trading now, on testnet.'}
           lead="Each price is the result of the market’s last cleared batch. Open a market to see its chart, its rules and what the chain holds of your order. You can look around without a wallet."
         />
 
@@ -49,6 +49,13 @@ export function LiveMarkets({ markets, loading, error, retry }: { markets: Marke
                 <button type="button" onClick={retry} className="mt-4 inline-flex items-center gap-2 text-[14px] text-brand-300 hover:text-brand-200">
                   <RefreshCw className="h-4 w-4" aria-hidden /> Try again
                 </button>
+              </div>
+            ) : api.unavailable ? (
+              <div className="flex h-full min-h-[232px] flex-col items-start justify-center rounded-2xl border border-white/[0.08] bg-white/[0.02] p-8">
+                <p className="text-[16px] text-vl-ivory">{api.unavailable}</p>
+                <Link to="/docs" className="mt-4 inline-flex items-center gap-1.5 text-[14px] text-brand-300 hover:text-brand-200">
+                  Read how it works <ArrowRight className="h-4 w-4" aria-hidden />
+                </Link>
               </div>
             ) : shown.length === 0 ? (
               <div className="flex h-full min-h-[232px] flex-col items-start justify-center rounded-2xl border border-white/[0.08] bg-white/[0.02] p-8">

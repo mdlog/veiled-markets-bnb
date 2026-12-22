@@ -1,11 +1,14 @@
 // The frame every app page sits in: the fixed background, the header, the wrong-network banner, the footer and the
-// phone's bottom bar. (The landing page has its own frame.)
-import { AlertTriangle } from 'lucide-react'
+// phone's bottom bar. (The landing page has its own frame.) Where the contracts are not deployed on the build's
+// network, the frame shows that in place of the page.
+import { AlertTriangle, Construction } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { PAGE_CONTAINER } from '@/lib/layout'
 import { AppHeader } from './AppHeader'
+import { EmptyState } from './EmptyState'
 import { Footer } from './Footer'
 import { MobileNav } from './MobileNav'
 
@@ -56,14 +59,46 @@ export function AppBackground() {
   )
 }
 
-export function AppShell({ children, className, wide = true }: { children: ReactNode; className?: string; wide?: boolean }) {
+/** What a page shows while the contracts are not on this build's network: nothing can be read or sent. */
+export function NotDeployed({ reason }: { reason: string }) {
+  return (
+    <EmptyState
+      as="h1"
+      className="mx-auto max-w-2xl"
+      icon={<Construction className="h-7 w-7 text-warn" />}
+      title="Not deployed on this network yet"
+      subtitle={
+        <span data-testid="not-deployed">
+          {reason} There are no markets to show and nothing can be sent until the contracts are on chain. The docs explain how it will work.
+        </span>
+      }
+      action={
+        <>
+          <Link to="/docs" className="btn-primary text-sm">
+            Read how it works
+          </Link>
+          <Link to="/" className="btn-secondary text-sm">
+            Back to the start
+          </Link>
+        </>
+      }
+    />
+  )
+}
+
+/**
+ * `offline`: the page has something to say without the contracts (the docs), so it is shown even where they are not
+ * deployed.
+ */
+export function AppShell({ children, className, wide = true, offline = false }: { children: ReactNode; className?: string; wide?: boolean; offline?: boolean }) {
+  const page = api.unavailable && !offline ? <NotDeployed reason={api.unavailable} /> : children
   return (
     <div className="relative min-h-screen overflow-x-clip bg-surface-950">
       <AppBackground />
       <AppHeader />
       <div className="relative z-10 pt-16 lg:pt-[72px]">
         <WrongNetworkBanner />
-        <main className={cn(wide ? PAGE_CONTAINER : 'mx-auto max-w-4xl px-4 sm:px-6 lg:px-8', 'pb-24 pt-8 md:pb-8', className)}>{children}</main>
+        <main className={cn(wide ? PAGE_CONTAINER : 'mx-auto max-w-4xl px-4 sm:px-6 lg:px-8', 'pb-24 pt-8 md:pb-8', className)}>{page}</main>
         <Footer />
       </div>
       <MobileNav />

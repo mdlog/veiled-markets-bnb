@@ -67,6 +67,10 @@ export const FAILURES: { failure: string; wayOut: string }[] = [
   { failure: 'A batch would clear below 0.1% or above 99.9%', wayOut: 'The batch is voided and refunded.' },
   { failure: 'The noise fund cannot pay for its order', wayOut: 'Nothing is opened. The batch is refunded, and anyone can top the fund up.' },
   { failure: 'The market ends with orders that have not cleared', wayOut: 'They are refunded.' },
+  {
+    failure: 'A price market’s time has passed and there is no answer yet',
+    wayOut: 'Wait for the feed’s next report: the price at the set time can only be proved once the feed has reported again, which can take up to an hour. Then anyone can submit it.',
+  },
   { failure: 'The resolver never gives an answer', wayOut: 'After the “resolve by” time anyone can cancel the market as INVALID. Yes and No shares are then paid at the last price.' },
   { failure: 'The keeper is offline', wayOut: 'Every step is open to any wallet, and the market page has a button for each one.' },
 ]
@@ -92,6 +96,11 @@ export const GLOSSARY: { term: string; meaning: string }[] = [
   { term: 'Settle (an order)', meaning: 'Crediting a filled order: shares for a buy, cUSDC for a sell. Done on ciphertext, so the amounts stay sealed.' },
   { term: 'Noise fund', meaning: 'Money the market’s creator puts up so the contract itself can trade a random amount in every batch. Nobody can decrypt its orders.' },
   { term: 'Blur', meaning: 'The size of the noise fund’s random order per side and batch. Orders well below the blur cannot be read off the batch totals.' },
+  { term: 'Fee', meaning: 'What a market charges on buys, at most 2%. It is charged on buys only, never on sells, and it goes to the market’s noise fund.' },
+  {
+    term: 'Price round',
+    meaning: 'A short market on a price feed that reopens when it ends: will BTC be above its price now, at the top of the next hour? Rounds are hourly, because a price market can take up to an hour to resolve.',
+  },
   { term: 'Keeper', meaning: 'A program that seals and clears batches and settles orders for everyone. It has no special rights. Any wallet can do the same.' },
   { term: 'Sealed court', meaning: 'A vote by bonded voters on a question no price feed can answer. Ballots are encrypted and only the count is opened.' },
   { term: 'INVALID', meaning: 'The outcome when a question gets no usable answer. Yes shares are paid the last price and No shares the rest.' },
@@ -121,11 +130,11 @@ export const FAQ: { q: string; a: string }[] = [
   },
   {
     q: 'What does it cost?',
-    a: 'Gas on BNB Chain, and the market’s fee on buys, at most 2%. Selling and redeeming carry no fee. Revealing your own numbers costs nothing.',
+    a: 'Gas on BNB Chain, and the market’s fee, at most 2%. The fee is charged on buys only, never on sells, and redeeming carries no fee either. Revealing your own numbers costs nothing.',
   },
   {
     q: 'Who decides the outcome?',
-    a: 'It is set when the market is created. Price questions are read from a Chainlink feed at a set time, with no vote. Other questions go to the sealed court: bonded voters cast encrypted ballots and only the count is opened.',
+    a: 'It is set when the market is created. Price questions resolve from a Chainlink feed: the price it showed at a set time, with no vote. That answer can take up to an hour after the time, because the feed must report once more before the price at that time can be proved. The recurring price rounds are hourly for the same reason. Other questions go to the sealed court: bonded voters cast encrypted ballots and only the count is opened.',
   },
   {
     q: 'What if the keeper or the decryption network stops?',

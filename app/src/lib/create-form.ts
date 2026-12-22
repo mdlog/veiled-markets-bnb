@@ -18,6 +18,11 @@ export const LIMITS = {
   maxOpeningPrice: 0.95,
   /** The noise fund is 6 × blur: 2 × blur of complete sets and 4 × blur of cash. */
   fundMultiple: 6n,
+  /**
+   * Not a contract limit, a fact of the feeds: the price at a time can only be proved once the feed has reported again,
+   * which takes up to an hour. A deadline sooner than this after the read would make the market INVALID.
+   */
+  feedWaitSeconds: 2 * 3600,
 } as const
 
 /** The blur of a setting, in USDC units (6 decimals). */
@@ -32,7 +37,7 @@ export function fundingCost(liquidity: bigint, blurBits: number): { liquidity: b
 /** The blur settings the form offers, with the docs' figures. */
 export const BLUR_CHOICES: { bits: number; hint: string }[] = [
   { bits: 24, hint: 'Small test markets' },
-  { bits: 26, hint: 'Quick price rounds' },
+  { bits: 26, hint: 'Hourly price rounds' },
   { bits: 28, hint: 'Most markets' },
   { bits: 30, hint: 'Large orders stay hidden' },
 ]
@@ -78,6 +83,9 @@ export function validateMarket(input: NewMarketInput, now: number): FieldErrors 
     if (r.strike !== 'now' && !(r.strike > 0)) e.strike = 'Enter the price the feed has to be above, or use the price at creation.'
     if (!(r.resolveTime >= input.tradingEnds)) e.resolveTime = 'The price has to be read when trading ends or later.'
     else if (!(r.resolveTime <= input.resolveBy)) e.resolveTime = 'The price has to be read before the deadline.'
+    else if (!(input.resolveBy - r.resolveTime >= LIMITS.feedWaitSeconds)) {
+      e.resolveBy = 'Leave at least two hours between reading the price and the deadline: the feed must report once more before the answer can be proved, and that can take up to an hour.'
+    }
   } else {
     if (!(r.votingOpens >= input.tradingEnds)) e.votingOpens = 'Voting opens when trading ends or later.'
     if (!(r.votingCloses > r.votingOpens)) e.votingCloses = 'Voting has to close after it opens.'

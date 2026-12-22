@@ -11,6 +11,7 @@ import { errorMessage } from '@/lib/errors'
 import { formatUnits } from '@/lib/format'
 import { useAction } from '@/lib/useAction'
 import { usePageTitle } from '@/lib/usePageTitle'
+import { connectWallet } from '@/lib/wallet-ui'
 
 const isAddress = (v: string): v is Addr => /^0x[0-9a-fA-F]{40}$/.test(v.trim())
 
@@ -50,7 +51,7 @@ function ShareForm({ markets }: { markets: Market[] }) {
         everyone.
       </p>
       {!wallet.connected ? (
-        <button type="button" onClick={() => wallet.connect()} className="btn-primary text-sm">
+        <button type="button" onClick={() => connectWallet(wallet)} className="btn-primary text-sm">
           Connect wallet
         </button>
       ) : (
@@ -137,7 +138,7 @@ function ReadForm({ markets }: { markets: Market[] }) {
         If someone shared their shares in a market with your wallet, enter their address. Your wallet decrypts the numbers. They are shown here and nowhere else.
       </p>
       {!wallet.connected ? (
-        <button type="button" onClick={() => wallet.connect()} className="btn-primary text-sm">
+        <button type="button" onClick={() => connectWallet(wallet)} className="btn-primary text-sm">
           Connect wallet
         </button>
       ) : (
