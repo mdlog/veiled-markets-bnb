@@ -1,7 +1,8 @@
 // Creates the first markets of a deployment: three price questions over days and weeks, and one question for the
-// sealed court. Run once after deploying.   NETWORK=bsc-testnet npm run seed
+// sealed court, each with an evidence pot. Run once after deploying.   NETWORK=bsc-testnet npm run seed
 import { chainNow, connect, loadKey, log, ONE } from './chain.js'
 import { createMarket, feedPrice, FEEDS, usd, utc } from './markets.js'
+import { openPot } from './pots.js'
 
 const ctx = connect(loadKey())
 const now = await chainNow(ctx)
@@ -21,12 +22,15 @@ const plans = [
   { symbol: 'ETH', days: 31, percent: -4, opening: 60 },
 ] as const
 
+/** A pot on a new market: 5 USDC a forecast, 50 USDC of subsidy, the crowd forecast opened at most once an hour. */
+const pot = (market: bigint, cutoff: number) => openPot(ctx, { market, cutoff, epochSeconds: 3600 })
+
 for (const plan of plans) {
   const feed = FEEDS(ctx).find((f) => f.symbol === plan.symbol)!
   const { usd: price } = await feedPrice(ctx, feed.address)
   const strike = strikeNear(price, plan.percent)
   const at = noon(plan.days)
-  await createMarket(ctx, {
+  const id = await createMarket(ctx, {
     question: `Will ${plan.symbol} be above ${usd(strike)} on ${utc(at).slice(0, 10)}?`,
     rules:
       `Resolves YES if the Chainlink ${plan.symbol} / USD feed on BNB Smart Chain testnet (${feed.address}) reports a price ` +
@@ -42,12 +46,13 @@ for (const plan of plans) {
     blurBits: 26, // about 67 USDC of noise per side and batch
     openingPercent: plan.opening,
   })
+  await pot(id, at - 3600)
 }
 
 // 2027-01-15 23:59 UTC: the hackathon's submission deadline
 const deadline = Date.UTC(2027, 0, 15, 23, 59) / 1000
 if (deadline > now + DAY) {
-  await createMarket(ctx, {
+  const id = await createMarket(ctx, {
     question: 'Will more than 100 projects be submitted to the BNB Privacy Hackathon?',
     rules:
       'Resolves YES if the public project gallery of the BNB Privacy Hackathon on HackQuest lists more than 100 submitted ' +
@@ -65,6 +70,7 @@ if (deadline > now + DAY) {
     blurBits: 26,
     openingPercent: 45,
   })
+  await pot(id, deadline)
 }
 
 log(`seeded; ${await ctx.markets.read.marketCount()} markets exist`)

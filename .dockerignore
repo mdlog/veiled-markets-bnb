@@ -1,0 +1,16 @@
+# For the keeper's image, whose build context is the repository root (see keeper/Dockerfile).
+.git
+**/node_modules
+**/.env
+**/.env.*
+!**/.env.example
+**/*.log
+app
+docs
+contracts/out
+contracts/cache
+contracts/broadcast
+contracts/node_modules
+contracts/src
+contracts/test
+contracts/script

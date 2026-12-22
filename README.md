@@ -171,6 +171,24 @@ scripts/deploy-testnet.sh                   # deploys, verifies every source on 
 seconds a court count can be disputed (default a day). The keeper falls back over three public RPC endpoints; put
 your own first with `RPC_URL`.
 
+### Host the demo
+
+Both parts are containers. Build them after the deployment, so that `contracts/deployments/97.json` is in the image.
+
+```sh
+# the keeper (build context: the repository root); its key comes from the host's secret store, never from the image
+docker build -f keeper/Dockerfile -t veiled-keeper .
+docker run -p 8787:8787 -e KEEPER_KEY -e PRICE_ROUNDS=1 -e DEMO_TRADER=1 -e FAUCET=1 veiled-keeper
+
+# the web app, pointed at the keeper's faucet for burner wallets
+docker build -t veiled-app --build-arg VITE_FAUCET_URL=https://<keeper host>/faucet app
+docker run -p 8080:8080 veiled-app
+```
+
+The app's server sends the two cross-origin isolation headers the encryption runtime needs, and the content security
+policy. On a static host instead, `app/vercel.json` sends the same headers; build with
+`VITE_API=chain VITE_NETWORK=bsc-testnet`.
+
 ## Tests
 
 ```sh
