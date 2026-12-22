@@ -1,0 +1,167 @@
+# Veiled Markets on BNB Chain: design
+
+Written 2026-12-22 for the Zama track of the BNB Privacy Hackathon (deadline 15 January 2027, 23:59 UTC).
+
+## What it is
+
+A prediction market where **prices are public and orders are sealed**. A trader's side, size, whether they are buying
+or selling, and what they hold are ciphertexts from the browser to the payout. The market still shows a live price,
+because orders are cleared in short batches and only each batch's totals are opened, after random noise nobody knows
+has been mixed in.
+
+It follows Veiled Markets on Solana (same product idea and look) with a new engine: that version hides *who* trades and
+publishes each trade's side and size; this one hides *what* is traded and publishes who sent an order.
+
+**Who it is for.** Traders whose bet is itself information: a fund building a position, an employee or supplier with a
+view on their own industry, anyone who gets copied. On a public market a large order moves the price against itself
+and the wallet is copied afterwards.
+
+## What we improve on
+
+| | Veiled on Solana | Other FHE prediction markets we read (CipherOdds, Zerk) | Here |
+|---|---|---|---|
+| Side and size of a trade | Public | Sealed | Sealed |
+| Buying or selling | Public | No selling | Sealed, same transaction shape |
+| Live price while open | Yes | No: pools stay hidden until close | Yes, after every batch |
+| Front-running | Relayer order | Not possible | Not possible: one price per batch |
+| Small batches expose the trader | n/a | n/a | Blurred by encrypted noise from `FHE.randEuint64` |
+| Resolution votes | Public | Owner decides | Sealed until the count (or Chainlink, no votes) |
+
+## How trading works
+
+1. **Shield.** USDC becomes cUSDC, Zama's official ERC-7984 token on BSC testnet.
+2. **Order.** Every order carries the same four encrypted amounts: buy YES, buy NO, sell YES, sell NO. Usually three
+   are zero, and nobody can tell which. An order never reverts on an encrypted condition: a buy the trader cannot pay
+   for, or a sale of shares they do not hold, silently becomes zero.
+3. **Batch.** Orders join the market's open batch. Its clock starts with the first order, so others have time to join.
+   Once it is old enough anyone can seal it. The contract then adds the noise fund's own random order and marks three
+   totals for decryption: collateral buying YES, collateral buying NO, and net YES sold (YES sold minus NO sold).
+4. **Clear.** Anyone submits the three totals with the KMS signatures. The contract computes one price for everybody
+   and moves the pool.
+5. **Fill.** Anyone can settle filled orders. Shares and cash are computed on ciphertext with public multipliers.
+6. **Redeem.** After resolution winners and losers make the same call; the payout is a confidential transfer, so not
+   even winning is visible.
+
+### The price
+
+The pool holds `rY` YES and `rN` NO shares. A batch with collateral `y` buying YES, `n` buying NO (after the fee) and
+net YES sold `d` clears at the price `p` at which the pool's own marginal price after the batch equals `p`:
+
+    2·d·p·(1−p) + p·(rY + rN + 2y + 2n) = rN + 2y
+
+With no sells this is `p = (rN + 2y) / (rY + rN + 2y + 2n)`. It is a function-maximising AMM (Canidio and Fritsch)
+over complete sets. Three properties follow, and each is fuzz-tested:
+
+- everyone in a batch pays the same price, so the order of transactions inside a batch is worth nothing;
+- the pool trades at a price at which its value does not change, and its product `rY·rN` does not fall;
+- whatever the price, YES shares and NO shares outstanding never exceed the collateral held. Every rounding goes
+  against the pool or the fill, never against the backing.
+
+### The noise fund
+
+Opening the totals of a batch with one or two traders would expose them, and a minimum number of traders does not fix
+that (an attacker can add their own wallets). So the contract itself trades in every batch. Its order is drawn with
+`FHE.randEuint64`: for each side a random amount of collateral below the blur `B` (the sum of two uniform draws), and
+a random fraction of the shares it holds. Nobody can decrypt its order, its shares or its cash, us included.
+
+The fund is an ordinary participant: it pays the batch price and keeps what it buys. The market's creator pays for it
+(six times the blur: `2B` of complete sets and `4B` of cash), trading fees are added to it, and it goes back to the
+creator when the market is over. Because it sells a fraction of what it holds, its holdings stay near what it buys in
+a batch and it does not run dry: in a simulation of 1,500 batches under four price paths (flat at 50%, flat at 10%,
+a trend to 97%, jumps between 20% and 80%), 25 runs each, a fund of `6B` never failed to pay for its order.
+
+If it ever cannot pay, the batch's totals are replaced by zeros before they are opened and the batch is refunded.
+Totals without noise are never decrypted.
+
+It is a blur, not a proof of anonymity. For a lone order of size `s` in a market with blur `B`, measured by simulation:
+
+| Order size `s/B` | An observer's best guess of the side is right | The totals prove the side |
+|---|---|---|
+| 5% | 57% | 1% |
+| 10% | 63% | 4% |
+| 20% | 75% | 16% |
+| 30% | 84% | 33% |
+| 50% | 96% | 75% |
+| 100% | 100% | 100% |
+
+(A coin flip is right 50% of the time. The proven share is about `4·(s/B)²`.) The app shows this next to the order
+form, and a creator who wants large orders hidden picks a larger blur.
+
+## Resolution
+
+A market names its resolver when it is created:
+
+- **Chainlink price.** "BTC above X at time T". Anyone submits the round that was live at `T`; the contract checks that
+  the next round is later. No votes, no operator.
+- **Sealed court.** Voters post an equal bond and an encrypted vote (YES, NO or INVALID). Only the counts are opened,
+  when voting ends. Nobody can copy an earlier vote or show a buyer how they voted before the count, and no single
+  ballot is ever opened. The winning side splits the whole pot (all bonds plus any reward) as a confidential transfer,
+  so who won is not visible. Below the quorum, or on a tie, everybody is refunded and the market is INVALID.
+
+INVALID pays YES holders the last price and NO holders the rest.
+
+**A price question waits for the feed.** "The round that was live at `T`" can only be proved once the feed has
+reported again after `T`. Chainlink's feeds on BSC testnet report every 30 seconds to 60 minutes (measured
+2026-12-22), so a price market resolves up to an hour after its time, and the recurring price rounds are hourly, not
+every few minutes. The contract needs no change for a faster feed.
+
+## Who can decrypt what
+
+| Value | While open | After | Who |
+|---|---|---|---|
+| Side, size, buy or sell of an order | Sealed | Sealed | The trader |
+| A trader's shares in a market | Sealed | Sealed | The trader, and anyone the trader shares that snapshot with |
+| Batch totals, with noise | Sealed until the batch closes | Public | Everyone |
+| The noise trader's order and holdings | Sealed | Sealed | Nobody |
+| Fill and payout amounts | Sealed | Sealed | The trader |
+| A court vote | Sealed | Sealed | The voter |
+| Court tally | Sealed until voting ends | Public | Everyone |
+
+**Public by design:** the wallet that sent an order, when and to which market; the number of traders in a batch;
+prices, reserves and the fee; a market's liquidity and noise fund (plain USDC); deposits to and withdrawals from
+cUSDC. At the end the creator receives the fund's remainder and so learns its total, but not any single order of it.
+
+**Trusted:** Zama's coprocessors and threshold KMS, the cUSDC wrapper, Chainlink feeds, and for court markets an honest
+majority of bonded voters. The owner can pause new orders and new markets and can never stop settling, redeeming or
+withdrawing.
+
+## If something stops
+
+| Failure | Way out |
+|---|---|
+| An order should not trade after all | Cancel it while its batch is open |
+| Totals never come back from the KMS | After one day anyone voids the batch and it is refunded |
+| Clearing price would leave 0.1%–99.9% | The batch is voided and refunded |
+| The noise fund cannot pay for its order | Nothing is opened; the batch is refunded; anyone can top the fund up |
+| The market ends with orders not yet cleared | They are refunded |
+| Resolver never answers | After its grace period anyone cancels the market as INVALID |
+| Our keeper is down | Every step is permissionless and the app has the button |
+
+## Parts
+
+- `contracts/`: `VeiledMarkets` (markets, batches, orders, redemption), `BatchMath` (pure pricing), `ChainlinkResolver`,
+  `SealedCourt`. No proxy: the code that is verified is the code that runs. Resolvers are separate contracts behind a
+  two-function interface, on an allowlist. `VeiledLens` is a read-only helper with no rights: it returns what a screen
+  needs (a page of markets, the markets still running, a market's batches, a wallet's handles) in one call.
+- `keeper/`: closes and clears batches, fills orders, refunds a batch whose totals never came, opens the hourly price
+  rounds, submits feed rounds, opens court counts, redeems and pays out. It holds no rights: every call it makes is
+  open to anyone. It also serves `/health` and, on a test network, a small gas faucet for burner wallets.
+- `app/`: the web app. It reads the chain directly through the lens; there is no indexer to trust. A visitor connects
+  a browser wallet or, to try it, a burner wallet whose key stays in that browser.
+
+A market keeps two public counters, `volume` (collateral that bought shares in cleared batches, noise included) and
+`cleared` (batches cleared), so a list of markets never has to scan events.
+
+## Not in this version
+
+Hiding the wallet address; liquidity from more than one provider per market; limit prices (a limit would reveal the
+side); multi-outcome markets; parlays; one transaction carrying orders for several markets, so that which market a
+trader cares about is hidden behind zero orders in the others.
+
+## Approaches considered
+
+1. **Parimutuel pools with encrypted sides.** Simplest, already built by others, and no price until close. Rejected.
+2. **An AMM on ciphertext.** The price would itself be a ciphertext or need division by a ciphertext, which FHEVM does
+   not support. Rejected.
+3. **Sealed batches cleared on public totals.** Chosen: FHE only adds, compares and scales by public numbers, so an order
+   costs a few million of the 20M HCU a transaction may use (measured in the tests).

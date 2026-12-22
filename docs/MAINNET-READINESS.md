@@ -1,0 +1,173 @@
+# Mainnet readiness: the standard, applied to this build
+
+Status: 22 December 2026. BNB Smart Chain testnet only; no real money.
+
+Our earlier project, Veiled Markets on Solana, has a written production standard: what must be true before the
+protocol holds real money. It is a list of claims, each with a test, and of requirements with an ID. This document
+applies that standard to the BNB build, row by row, and says for each one whether it is met, what shows it, and what
+is still missing. Nothing below is claimed without a test or a file to point at.
+
+"Met" means there is a passing test or a property of the code. "Part" means the mechanism exists but something a
+mainnet needs is missing. "Open" means not built. "Does not apply" means the Solana requirement is about a part this
+design does not have (a zero-knowledge pool, a relayer, an AI judge).
+
+## The eight claims
+
+| # | Claim | Here | Why |
+|---|---|---|---|
+| C1 | No single party, the team included, can decide a market | Part | The owner cannot name a winner: there is no such function. A price market is decided by a Chainlink round the contract checks. A court market is decided by its voters, and one party with three wallets can fill the quorum (RES-1) |
+| C2 | Every settlement can be challenged, and the last word is a vote the program counts | Open | A court's count is final. There is no dispute round (RES-4) |
+| C3 | A reading can be run again, and what it read is kept | Met for price markets | The contract stores the round it accepted; anyone can read the same round from the feed. No AI reads anything |
+| C4 | Money can always leave | Part | No key can pause an exit, and every market ends without one (GOV-7, RES-9). But a market that cannot be decided pays shares at the last price; it does not return what each trader paid (RES-9) |
+| C5 | Nobody can link a position to a wallet | Different claim | Wallets are public here by design. What is hidden is the side, the size and the direction of every order, and every balance. The table in the README says who can decrypt each value |
+| C6 | Payments for information are computed by the program | In progress | Evidence pots are being built for this chain (see "Evidence" below) |
+| C7 | The code and the keys have been checked by people who are not us | Open | No external audit. One owner key on testnet |
+| C8 | The venue keeps working when a part fails, and says how well | Part | Every keeper step is public and has a button in the app; each failure has a refund path with a test. No published service targets |
+
+## Keys and governance
+
+| ID | Requirement | Here | Evidence, or what is missing |
+|---|---|---|---|
+| GOV-1 | The owner is a multisig | Open | One deployer key on testnet. Ownership is two-step (`Ownable2Step`), and `Deploy.s.sol` hands it to `OWNER` when set |
+| GOV-2, GOV-5 | Settings that touch money or outcomes wait for a timelock | Open | The three owner powers act at once: `setPaused`, `setResolver`, `ChainlinkResolver.setFeed`. A timelock contract in front of them is the next contract change |
+| GOV-3 | Verified builds | Open until deployment | `bytecode_hash = "none"` and pinned compiler settings make the build repeatable; verification on Sourcify is a step of the deployment |
+| GOV-4 | Roles are split and narrow; the keeper has no power an anonymous wallet lacks | Part | The keeper holds no role: every call it makes is open to anyone. There is no separate guardian that can only pause: the owner pauses |
+| GOV-6 | The admin cannot name a winner | Met | No such function exists. A market keeps the resolver it was created with, and a price question keeps its feed and strike: the two allowlists gate new markets only |
+| GOV-7 | No key can pause, delay or block an exit | Met | `test_pause_stopsNewOrdersAndMarkets_butNotExits`: cancelling, sealing, clearing, settling, resolving and redeeming all run while paused |
+| GOV-8 | The Treasury belongs to the multisig | Does not apply | There is no protocol fee and no treasury. A market's fee goes to its noise fund, and with it to the market's creator at the end |
+| GOV-9 | The mainnet build holds only what launches | Met | Mocks and test switches live under `test/`; `test_realContractFitsTheCodeSizeLimit` deploys the real contract |
+
+## Proof system
+
+The Solana build proves private actions with its own circuit and proving key. This build has neither: encrypted
+values are computed by Zama's coprocessors and opened by Zama's key management network, a threshold of parties. What
+carries over is ZK-6, "the program checks every input itself":
+
+| ID | Requirement | Here | Evidence |
+|---|---|---|---|
+| ZK-6 | The program verifies what it is given | Met | Every opened total carries KMS signatures the contract checks: `test_clear_needsTheSignedTotals`, `test_finalize_needsTheSignedCounts`. Every encrypted input carries a proof bound to the sender and the contract |
+| — | The trust this adds | Stated | Whoever controls a threshold of Zama's KMS could decrypt any value. That is the trust model of FHEVM, and the README says so |
+
+## Privacy
+
+| ID | Requirement | Here | Evidence, or what is missing |
+|---|---|---|---|
+| PRV-1, PRV-2 | Fixed deposit amounts, deposit epochs | Does not apply | They protect an anonymity set. Here the wallet is public and the amounts are encrypted. What stays public when shielding: the wallet, the time and the amount wrapped or unwrapped |
+| PRV-3 | The size of the crowd is shown before each action | Met | The privacy meter in the order panel: what an observer can infer about an order of this size against the market's blur, from a simulation (`app/src/lib/privacy.ts`, tested) |
+| PRV-4 | No service can join a wallet to a position | Met | There is no API between the app and the chain. The app reads through a lens contract and sends from the user's wallet |
+| PRV-5 | The app says what stays public, next to the action | Part | The wallet menu and the "What the chain sees" panel say it. The shield dialog must say that the amount shielded is public |
+| PRV-7 | Selective disclosure | Met | `grantView` shares a snapshot with one address; `test_aPositionIsReadableOnlyByItsOwner_untilTheyShareIt`; the Verify page reads a shared position |
+
+## Resolution
+
+| ID | Requirement | Here | Evidence, or what is missing |
+|---|---|---|---|
+| RES-1 to RES-3 | Registered operators decide; no team voters; a committee | Open | The sealed court is open to any wallet with a bond; the quorum is 3. One party with three wallets can decide a court market. Mainnet needs a registry, or the dispute round below |
+| RES-4 | A dispute window on every market | Open | Not built. The design that fits: a second round at twice the bond, which anyone can open within a day of the count |
+| RES-5 to RES-7, RES-10, RES-11 | Repeatable AI readings, stored inputs | Does not apply | No AI resolves a market here |
+| RES-8 | The rules are readable without us | Met | The question and the rules are stored on chain, and an order names the hash of the rules its sender read: `test_order_isBoundToTheRulesTheTraderRead` |
+| RES-9 | Every market ends without a privileged key | Met, with one difference | `cancelUnresolved` after the deadline, `voidStaleBatch`, refunds of uncleared orders, all open to anyone and tested. The difference: an undecided market is INVALID and pays shares at the last price. The Solana standard asks for the principal back. Returning what each trader paid needs an encrypted cost ledger per position, which this version does not keep |
+| RES-12 | A public record per voter | Part | Votes are events; only the counts are opened, so a voter's record is which markets they voted in and whether they were paid |
+
+## Oracles
+
+| ID | Requirement | Here | Evidence, or what is missing |
+|---|---|---|---|
+| ORC-1 | One settlement price, proven by the program | Met | `ChainlinkResolver.settle` accepts only the round that was the latest at the resolve time (it reads the next round and checks it is later): `test_settle_takesTheLastRoundBeforeTheTime` |
+| ORC-2 | A feed is offered only if it updates often enough, measured | Part | Measured on BSC testnet on 22 Dec 2026: gaps of 30 s to 60 min. Price rounds were made hourly for that reason. Mainnet feeds are not measured |
+| ORC-3 | A second source must agree | Open | One feed per question |
+| ORC-4 | A feed changes only under the timelock | Open | `setFeed` is immediate (it cannot touch a question already open) |
+
+## Evidence
+
+The Solana build pays agents for evidence: an AI judge reads each item and moves a public forecast, and the program
+pays each item by how far it moved the forecast toward the outcome. Its standard lists what is wrong with that for
+real money: one judge, run by the operator (EVD-1); a verdict nobody can appeal (EVD-2); an operator that can read an
+item before it is public (EVD-5); forfeits that reach the party that runs the judge (EVD-7).
+
+Not in this build on 22 December 2026. It is being built in a form that removes the judge instead of multiplying it:
+
+- An item is a sealed forecast (an encrypted probability), a stake, and the hash of its written reasons.
+- Nobody can read a forecast, so nobody can copy one. That replaces the judge's "duplicate" verdict.
+- The contract opens only the sum of the forecasts, a few at a time: a public crowd forecast next to the price.
+- At the result, each item is paid by the same quadratic scoring rule, computed on ciphertext against the market
+  price at the moment it was sent. The outcome is the judge.
+- Reasons are published on chain after the cutoff, checked against their hash.
+
+| ID | Requirement | Planned | 
+|---|---|---|
+| EVD-1, EVD-2, EVD-4, EVD-8 | Three judges, an appeal, a judging fee, a queue that keeps up | No judge, so no verdict to appeal and no queue |
+| EVD-3 | Good evidence pays more than it costs; anyone can fund | A stake per pot, a subsidy anyone can add to |
+| EVD-5 | Nobody at an operator can read an item early | The forecast is encrypted to its sender; the reasons are a hash until the cutoff |
+| EVD-6 | Items are kept without us | Reasons are published in a transaction |
+| EVD-7 | A forfeit never reaches a party that runs a judge | Forfeits stay in the contract and can only seed later pots |
+| EVD-9 | Anyone can open a pot | Yes |
+| EVD-10 | Records are public | Opt-in: a sender can open their own forecast after the result |
+
+## Markets and economics
+
+| ID | Requirement | Here | Evidence, or what is missing |
+|---|---|---|---|
+| MKT-1 | An independent watcher reconciles the vault with the books | Part | `testFuzz_collateralCoversEveryClaim` checks it over random sequences in tests. On a live chain the contract's balance is encrypted, so an outside watcher cannot read it. A proof of solvency the contract opens itself is the design that fits; not built |
+| MKT-2 | Every fee, window and cap has bounds in the program | Met | Constants in `VeiledMarkets.sol`: fee at most 2 %, batches 10 s to 1 h, blur 2^20 to 2^40, liquidity at least 10 USDC, opening price 5 % to 95 %; `test_create_refusesBadParams` |
+| MKT-6 | A market gate that refuses | Open | Anyone can create any market. The app lists what the chain holds |
+| MKT-8 | A liquidity provider is told the money is locked | Part | The create page states the funding and when it returns |
+| — | Launch caps (the standard's guarded stage) | Open | No cap on a market's size or on the contract's total. The core contract has 0.7 KB of code size left, so a cap needs room made first |
+
+## Relayers
+
+Does not apply: a trader signs and sends every transaction. There is no relayer to pay, to trust or to lose.
+
+## Security
+
+| ID | Requirement | Here | Evidence, or what is missing |
+|---|---|---|---|
+| SEC-1 | External audits | Open | None. Tested, fuzzed and reviewed by us only |
+| SEC-2 | The audited scope is a commit hash | Open | — |
+| SEC-3 | A bug bounty | Open | — |
+| SEC-4 | Fuzzing and invariant tests in CI | Met | A stateful solvency fuzz and the pricing fuzz tests run in CI on every push (`.github/workflows/ci.yml`) |
+| SEC-7 | A static site with a strict content policy and no third-party script | Part | The app is a static bundle; fonts are bundled, no third-party script. A content security policy header is still to add |
+| SEC-8 | Dependencies pinned | Met | A lockfile in each of the three packages; the contracts' dependencies are exact versions |
+| SEC-10 | The launch gate is in the program | Part | `setPaused` stops new markets and orders; the contract does not start paused |
+| SEC-12 | An outflow limit | Open | All markets share one contract balance. A bug in one market could reach the others' collateral |
+
+## Operations and releases
+
+| ID | Requirement | Here | Evidence, or what is missing |
+|---|---|---|---|
+| OPS-1 | Published service targets | Open | The keeper serves `/health`; nothing is measured over time |
+| OPS-3 | More than one RPC provider | Part | The app falls back over three public endpoints. The keeper uses one |
+| OPS-7 | Every keeper action stays open to anyone; a second keeper runs | Part | All public and tested; the app has a button for each. One keeper |
+| REL-1 | Releases are built by CI from a tagged commit | Part | CI builds and tests every push. Deployments are made from a working copy |
+| REL-3 | Every user action has an end-to-end run on record | Part | On a local chain: `keeper/src/e2e.ts`. On BSC testnet: after deployment |
+
+## Compliance and transparency
+
+| ID | Requirement | Here | Evidence, or what is missing |
+|---|---|---|---|
+| CMP-1 to CMP-4 | Legal opinion, screening, terms | Open | Testnet only |
+| TRN-1 | Every key, its holder and its power on one page | Met | The table below |
+
+### Keys and what they can do
+
+| Key | Holder on testnet | Can | Cannot |
+|---|---|---|---|
+| Owner of `VeiledMarkets` | The deployer | Stop new markets and new orders; allow or remove a resolver for new markets | Name a winner; touch a market's resolver, fee or rules; pause an exit; move collateral; decrypt anything |
+| Owner of `ChainlinkResolver` | The deployer | Allow or remove a feed for new questions | Change the feed, strike or time of an open question; choose a round |
+| `SealedCourt`, `VeiledLens` | No owner | — | — |
+| Keeper | Us | Nothing an anonymous wallet cannot | — |
+| A market's creator | Whoever created it | Receive the pool and the noise fund back at the end | Decrypt the noise fund's orders; resolve; change anything after creation |
+| Zama's KMS | Zama's threshold network | Open values a contract marked as public; decrypt for a user who is allowed | Open a value the contract did not allow, short of a threshold of its parties colluding |
+| Chainlink | The feed's operators | Report prices | — |
+
+## What is being worked on, in order
+
+1. Evidence pots (the section above).
+2. A timelock in front of the owner powers, with a guardian that can only pause (GOV-2, GOV-4, GOV-5, ORC-4).
+3. A dispute round for the sealed court (C2, RES-4).
+4. Deployment to BSC testnet with verified sources (GOV-3) and an end-to-end run on record (REL-3).
+5. A content security policy for the site (SEC-7); a second RPC for the keeper (OPS-3).
+
+Not planned for this version, and said so: an external audit, a bug bounty, a multisig of outside signers, launch
+caps, a cost ledger for refunds at cost, legal work. Each needs people or money a hackathon build does not have, and
+none should be claimed without them.

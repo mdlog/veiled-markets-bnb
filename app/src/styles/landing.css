@@ -1,0 +1,256 @@
+/* Landing page (/) only. Everything is scoped under .vl so the app pages keep their own styles.
+   The page follows the app's theme (src/lib/theme.ts): light by default, dark under html.dark, which is the page as it
+   was designed. Colours are 'r g b' triplets so Tailwind's vl-* colours (tailwind.config.js) take opacity: bg-vl-ink/85. */
+
+.vl {
+  --vl-ink: 244 245 247;
+  --vl-panel: 255 255 255;
+  --vl-raised: 255 255 255;
+  --vl-tile: 255 255 255;
+  --vl-ivory: 21 23 28;
+  --vl-text: 55 65 81;
+  --vl-muted: 92 99 112;
+  --vl-warn: 180 83 9;
+  /* The top of a highlighted (private) card's gradient. */
+  --vl-warm: 251 246 232;
+  /* A floating plaque's drop shadow. */
+  --vl-shadow: 17 24 39 / 0.28;
+  --vl-gold-hi: #9a7424;
+}
+
+html.dark .vl {
+  --vl-ink: 7 8 11;
+  --vl-panel: 12 14 19;
+  --vl-raised: 11 12 16;
+  --vl-tile: 8 9 12;
+  --vl-ivory: 243 239 230;
+  --vl-text: 196 200 208;
+  --vl-muted: 139 145 158;
+  --vl-warn: 255 183 51;
+  --vl-warm: 23 21 15;
+  --vl-shadow: 0 0 0;
+  --vl-gold-hi: #e7bf63;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:has(.vl) {
+    scroll-behavior: smooth;
+  }
+}
+
+.vl section[id] {
+  scroll-margin-top: 88px;
+}
+
+.vl ::selection {
+  background: rgba(201, 168, 76, 0.35);
+  color: rgb(var(--vl-ivory));
+}
+
+html.dark .vl ::selection {
+  color: #fff;
+}
+
+.vl :focus-visible {
+  outline: 2px solid var(--vl-gold-hi);
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+
+/* Film grain over the whole page. */
+.vl-grain {
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  opacity: 0.035;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Hero backdrop: a warm glow from above, and soft bands of light that hang and sway like a veil. */
+.vl-hero-light {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.vl-hero-glow {
+  position: absolute;
+  left: 50%;
+  top: -420px;
+  width: min(1500px, 170vw);
+  height: 1040px;
+  transform: translateX(-50%);
+  background: radial-gradient(
+    closest-side,
+    rgba(231, 191, 99, 0.2),
+    rgba(201, 168, 76, 0.09) 42%,
+    rgba(201, 168, 76, 0.025) 68%,
+    transparent
+  );
+}
+
+.vl-hero-beams {
+  position: absolute;
+  inset: -12% -18% 30% -18%;
+  filter: blur(26px);
+  background: repeating-linear-gradient(
+    98deg,
+    transparent 0 6%,
+    rgba(243, 239, 230, 0.075) 8% 10.5%,
+    transparent 13% 21%,
+    rgba(231, 191, 99, 0.13) 23.5% 27%,
+    transparent 30% 38%,
+    rgba(243, 239, 230, 0.055) 40% 41.5%,
+    transparent 44% 52%
+  );
+  -webkit-mask-image: linear-gradient(to bottom, #000, rgba(0, 0, 0, 0.55) 48%, transparent 92%);
+  mask-image: linear-gradient(to bottom, #000, rgba(0, 0, 0, 0.55) 48%, transparent 92%);
+  will-change: transform;
+  animation: vl-beams 22s ease-in-out infinite alternate;
+}
+
+@keyframes vl-beams {
+  from { transform: translate3d(-3.5%, 0, 0) skewX(-7deg); }
+  to { transform: translate3d(3.5%, 0, 0) skewX(-1deg); }
+}
+
+/* Hero veil stream (VeilStream.tsx): faded in from the copy's side on large screens, and at its top and bottom. */
+.vl-stream-stage {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 9%, #000 86%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 9%, #000 86%, transparent);
+}
+
+@media (min-width: 1024px) {
+  .vl-stream-stage {
+    -webkit-mask-image:
+      linear-gradient(to right, transparent, #000 18%),
+      linear-gradient(to bottom, transparent, #000 16%, #000 86%, transparent);
+    -webkit-mask-composite: source-in;
+    mask-image:
+      linear-gradient(to right, transparent, #000 18%),
+      linear-gradient(to bottom, transparent, #000 16%, #000 86%, transparent);
+    mask-composite: intersect;
+  }
+}
+
+/* The veil over one word of the headline; it is drawn aside once, when the page loads. */
+.vl-veil-cover {
+  position: absolute;
+  inset: 0.2em -0.05em 0.02em -0.05em;
+  border-radius: 0.1em;
+  transform-origin: right center;
+  background:
+    repeating-linear-gradient(-45deg, rgba(231, 191, 99, 0.2) 0 3px, transparent 3px 9px),
+    linear-gradient(90deg, #2a2413, #4a3d18 50%, #2a2413);
+  box-shadow: inset 0 0 0 1px rgba(231, 191, 99, 0.32);
+}
+
+/* The veil: a redaction bar that stands in for what never reaches the chain. */
+.vl-veil {
+  display: inline-block;
+  height: 0.9em;
+  border-radius: 3px;
+  vertical-align: -0.08em;
+  background:
+    repeating-linear-gradient(-45deg, rgba(231, 191, 99, 0.12) 0 2px, transparent 2px 6px),
+    linear-gradient(90deg, rgba(201, 168, 76, 0.14), rgba(231, 191, 99, 0.34) 50%, rgba(201, 168, 76, 0.14));
+  background-size: auto, 220% 100%;
+  box-shadow: inset 0 0 0 1px rgba(231, 191, 99, 0.22);
+  animation: vl-veil 3.6s ease-in-out infinite;
+}
+
+@keyframes vl-veil {
+  0% { background-position: 0 0, 110% 0; }
+  100% { background-position: 0 0, -110% 0; }
+}
+
+/* The light theme: the same glow, beams and veils, retuned for a light page. White bands of light and a deeper gold
+   replace the ivory and bright gold that only show on a dark one. */
+html:not(.dark) .vl-grain {
+  opacity: 0.03;
+}
+
+html:not(.dark) .vl-hero-glow {
+  background: radial-gradient(
+    closest-side,
+    rgba(231, 191, 99, 0.3),
+    rgba(201, 168, 76, 0.12) 42%,
+    rgba(201, 168, 76, 0.035) 68%,
+    transparent
+  );
+}
+
+html:not(.dark) .vl-hero-beams {
+  background: repeating-linear-gradient(
+    98deg,
+    transparent 0 6%,
+    rgba(255, 255, 255, 0.95) 8% 10.5%,
+    transparent 13% 21%,
+    rgba(214, 174, 82, 0.16) 23.5% 27%,
+    transparent 30% 38%,
+    rgba(255, 255, 255, 0.8) 40% 41.5%,
+    transparent 44% 52%
+  );
+}
+
+html:not(.dark) .vl-veil-cover {
+  background:
+    repeating-linear-gradient(-45deg, rgba(154, 116, 36, 0.22) 0 3px, transparent 3px 9px),
+    linear-gradient(90deg, #efe3c2, #e3cb8c 50%, #efe3c2);
+  box-shadow: inset 0 0 0 1px rgba(154, 116, 36, 0.4);
+}
+
+html:not(.dark) .vl-veil {
+  background:
+    repeating-linear-gradient(-45deg, rgba(154, 116, 36, 0.2) 0 2px, transparent 2px 6px),
+    linear-gradient(90deg, rgba(201, 168, 76, 0.22), rgba(201, 168, 76, 0.5) 50%, rgba(201, 168, 76, 0.22));
+  background-size: auto, 220% 100%;
+  box-shadow: inset 0 0 0 1px rgba(154, 116, 36, 0.35);
+}
+
+/* A short highlight when a live price moves. */
+.vl-tick-up { animation: vl-tick-up 0.9s ease-out; }
+.vl-tick-down { animation: vl-tick-down 0.9s ease-out; }
+
+@keyframes vl-tick-up {
+  0% { background-color: rgba(0, 220, 130, 0.18); }
+  100% { background-color: transparent; }
+}
+
+@keyframes vl-tick-down {
+  0% { background-color: rgba(255, 71, 87, 0.18); }
+  100% { background-color: transparent; }
+}
+
+/* FAQ: native <details>, custom marker. */
+.vl-faq summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.vl-faq summary::-webkit-details-marker {
+  display: none;
+}
+
+.vl-faq .vl-faq-icon {
+  transition: transform 0.25s ease;
+}
+
+.vl-faq details[open] .vl-faq-icon {
+  transform: rotate(45deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vl-veil,
+  .vl-tick-up,
+  .vl-tick-down,
+  .vl-hero-beams {
+    animation: none;
+  }
+
+  .vl .animate-ping {
+    animation: none;
+  }
+}

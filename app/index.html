@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en" class="light">
+
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/png" href="/logo.png" />
+  <link rel="apple-touch-icon" href="/logo.png" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description"
+    content="A prediction market on BNB Chain where prices are public and orders are sealed. Orders are encrypted in your browser and clear in batches at one price." />
+  <meta name="theme-color" content="#f5f6f8" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Veiled Markets" />
+  <meta property="og:title" content="Veiled Markets on BNB Chain: public prices, sealed orders" />
+  <meta property="og:description"
+    content="Public prices. Sealed orders. A prediction market on BNB Smart Chain testnet, built with Zama FHEVM." />
+
+  <!-- Fonts (DM Serif Display, Instrument Sans, Inter, JetBrains Mono) are bundled from @fontsource in src/main.tsx:
+       the page is cross-origin isolated, so nothing is loaded from a font CDN. -->
+
+  <title>Veiled Markets on BNB Chain | Public prices. Sealed orders.</title>
+
+  <!-- Applies the saved theme before first paint. A file, not inline, so it also runs under a CSP that allows no
+       inline scripts. -->
+  <script src="/theme-init.js"></script>
+  <style>
+    /* Prevent FOUC */
+    html.dark { background: #08090c; }
+    html.light { background: #f8f9fb; }
+  </style>
+</head>
+
+<body class="bg-surface-950 text-white antialiased">
+  <div id="root"></div>
+  <noscript>
+    <main style="max-width: 40rem; margin: 4rem auto; padding: 0 1.5rem; font-family: Inter, system-ui, sans-serif; line-height: 1.6;">
+      <h1>Veiled Markets on BNB Chain: public prices, sealed orders</h1>
+      <p>A Yes/No prediction market on BNB Smart Chain testnet. The price of every market is public. Your orders are
+        encrypted in your browser: nobody else can read their side, their size, or whether you are buying or selling.
+        Orders clear in short batches at one price. The wallet that sends an order is public.</p>
+      <p>The app needs JavaScript.</p>
+    </main>
+  </noscript>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+
+</html>
