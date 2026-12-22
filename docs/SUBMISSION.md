@@ -7,7 +7,7 @@ deployment or upload.
 
 | Field | Value |
 |---|---|
-| Codebase | **TODO** GitHub repository URL |
+| Codebase | https://github.com/mdlog/veiled-markets-bnb |
 | Website | **TODO** live app URL |
 | X post | **TODO** URL of the thread below, once posted |
 | Video pitch | **TODO** URL of the 3-minute video |
@@ -27,7 +27,8 @@ its side, size and direction are hidden. Orders are collected in short batches; 
 order; only the batch's totals are decrypted, and the whole batch clears at one public price. There is nothing to front-run
 inside a batch, the odds stay live, and each trader's shares and payouts remain encrypted to them alone. Markets
 resolve from Chainlink price feeds checked on chain, or by a sealed court of bonded voters whose ballots are encrypted
-and whose counts alone are opened.
+and whose count can be disputed. Evidence pots pay sealed forecasts by how much they knew beyond the price, and show
+the crowd's forecast next to it.
 
 ## Description (long)
 
@@ -53,15 +54,27 @@ exists to produce.
   time and the totals prove it 4% of the time.
 - _Resolution without an operator._ A Chainlink resolver that accepts only the feed round that was the latest at the
   resolve time, and a sealed court: equal bonds, encrypted ballots, only the two counts opened, winners split the
-  losers' bonds.
+  losers' bonds. A count is not the last word: for a day anyone can dispute it with a bond, and a second vote at
+  twice the bond decides. A market's times are tied to its resolver's, so nobody trades after the answer is known.
+- _Evidence pots: sealed forecasts._ Anyone can fund a pot on a market. A forecaster stakes, and sends an encrypted
+  probability with the hash of their reasons. Nobody can read a forecast, so nobody can copy one; only the mean is
+  opened, once at least three new forecasts have joined. When the market resolves, a quadratic scoring rule pays each
+  forecast on ciphertext for what it knew beyond the market price at the time, and gains never exceed the subsidy.
+  There is no judge, human or AI: the outcome is the judge.
+- _No owner key._ Every owner power sits behind a governor contract: a queue with a 72-hour delay (7 days for the
+  resolver list and for its own roles), which anyone can execute, and a guardian that can only pause new entries.
+  No key can pause an exit, name a winner or touch a running market.
 
 **Confidentiality design, in one table.** See the README: for every value, whether it is encrypted while the market
 runs and afterwards, and exactly who can decrypt it. Wallet addresses are public and the app says so.
 
 **Why it is ready to grow.** 140 contract tests including stateful solvency fuzzes and measured encrypted-compute
 budgets per call; every keeper step is a public function with a button in the app; every failure (keeper down,
-decryption late, noise fund empty, resolver silent) has a refund path that needs no admin; the owner can pause new
-orders but can never block cancelling, redeeming or withdrawing.
+decryption late, noise fund empty, resolver silent, a count that never comes) has a refund path that needs no admin.
+`docs/MAINNET-READINESS.md` applies the written production standard of our earlier Solana project to this build, row
+by row: what is met and by which test, what is partly there, what is open. We ran our own review of the contracts,
+fixed what it found, and list the limits that remain in the design document, each with a test that holds while the
+limit does. It has not been audited by anyone outside the team, and says so.
 
 **Stack.** Solidity 0.8.27, `@fhevm/solidity`, OpenZeppelin Confidential Contracts (ERC-7984), Chainlink data feeds,
 Foundry; TypeScript keeper with viem and `@zama-fhe/sdk`; React and Vite app with the same SDK in the browser.
@@ -73,7 +86,8 @@ Foundry; TypeScript keeper with viem and `@zama-fhe/sdk`; React and Vite app wit
 | `externalEuint64` inputs with one proof | `placeOrder`: four amounts per order |
 | `FHE.select` with `FHE.le` / `FHE.ge` / `FHE.eq` | Orders never revert on hidden values: unfunded or oversold orders become zero |
 | `FHE.randEuint64` | The noise fund's random order in every batch |
-| `FHE.makePubliclyDecryptable` + `FHE.checkSignatures` | Opening only the batch totals and the court counts, verified on chain |
+| `FHE.makePubliclyDecryptable` + `FHE.checkSignatures` | Opening only the batch totals, the court counts, the mean of the forecasts and the two sums that score a pot, verified on chain |
+| `euint8` ballots, `euint32` forecasts | A court vote and an evidence item are one small ciphertext each; the scoring rule runs on the forecast's ciphertext |
 | `euint128` multiply and shift | Filling each order with the batch's public multipliers |
 | ACL (`allow`, `allowThis`, `allowTransient`) | Shares readable by their owner only; `grantView` shares a snapshot |
 | ERC-7984 confidential token (cUSDC) | Collateral in and payouts out are encrypted transfers |
@@ -91,10 +105,11 @@ Foundry; TypeScript keeper with viem and `@zama-fhe/sdk`; React and Vite app wit
 | 1:20 | "What the chain sees" panel: four handles next to the revealed amounts | "On the left, what the chain has: four handles. On the right, what only I can decrypt." |
 | 1:35 | The batch seals; totals appear; one price; the chart moves | "The batch closes. The contract adds a random encrypted order from the market's noise fund, and only the batch's totals are decrypted, with a proof checked on chain. Everyone in the batch gets the same price, so there is nothing to front-run." |
 | 1:55 | Position panel: sealed shares, then Reveal | "My shares arrive encrypted. One signature, and I see them. Nobody else can." |
-| 2:10 | The explorer page of that order transaction: only ciphertext | "And this is what the explorer shows of that trade." |
-| 2:20 | A court market: encrypted ballot, the tally opening | "Markets settle without us. A Chainlink feed checked on chain, or a sealed court: bonded voters, encrypted ballots, only the count is opened." |
+| 2:05 | The explorer page of that order transaction: only ciphertext | "And this is what the explorer shows of that trade." |
+| 2:10 | The crowd forecast next to the price; sending a sealed forecast | "Next to the price, a second number: the crowd's forecast. Anyone stakes and sends a sealed probability. Nobody can read it or copy it; only the mean is opened, and the outcome pays whoever knew more than the price." |
+| 2:25 | A court market: encrypted ballot, the count, the dispute window | "Markets settle without us. A Chainlink feed checked on chain, or a sealed court: bonded voters, encrypted ballots, only the count is opened, and for a day anyone can dispute it." |
 | 2:40 | Redeem; unshield | "The market resolves, I redeem, the payout is an encrypted transfer, and I unshield when I choose." |
-| 2:50 | README table "Who can decrypt what"; tests passing | "Every value, and who can read it, is in one table. A hundred and forty tests, a public keeper, a refund path for every failure. Veiled Markets: public prices, sealed orders." |
+| 2:50 | The readiness document and the table "Who can decrypt what" | "Every value and who can read it is in one table, and every gap to mainnet is in another. A hundred and forty tests, no owner key, a refund path for every failure. Veiled Markets: public prices, sealed orders." |
 
 ## X thread
 
@@ -116,13 +131,21 @@ readable by you alone, or by one address you choose to share a snapshot with.
 observer could guess your side. At 10% of the blur: right 63% of the time, provable 4%.
 
 6/ Resolution needs no operator: Chainlink feeds checked on chain, or a sealed court where bonded voters cast
-encrypted ballots and only the count is opened.
+encrypted ballots and only the count is opened. For a day anyone can dispute a count; a second vote at twice the bond
+has the last word.
 
-7/ Honest about the limits: wallet addresses are public. This is confidentiality of positions, not anonymity. Every
-value and who can decrypt it is in one table in the README.
+7/ Evidence pots: stake, and send a sealed forecast. Nobody can read it, so nobody can copy it. Only the crowd's mean
+is opened, next to the price. When the market resolves, the outcome pays whoever knew more than the price did. No
+judge, human or AI.
 
-8/ Live on BNB Smart Chain testnet: **TODO link**
-Code, tests, design notes: **TODO link**
+8/ No owner key. Every setting waits 72 hours in a public queue; a guardian can pause new orders and nothing else.
+Nobody can pause a withdrawal or name a winner.
+
+9/ Honest about the limits: wallet addresses are public. This is confidentiality of positions, not anonymity. It is
+not audited. Every value and who can decrypt it is in one table; every gap to mainnet is in another.
+
+10/ Live on BNB Smart Chain testnet: **TODO link**
+Code, tests, design notes: https://github.com/mdlog/veiled-markets-bnb
 Demo: **TODO link**
 
 #BNBChain #FHE #Zama #PredictionMarkets
@@ -143,12 +166,28 @@ whole life.
 **What if the keeper disappears?** Every step is a public function and the app has a button for each. If decryption
 never arrives, anyone refunds the batch after a day.
 
-**Who can pause, and what does a pause stop?** The owner (two-step ownership; a multisig with a timelock on mainnet).
-A pause stops new orders and new markets only.
+**Who can pause, and what does a pause stop?** The governor's guardian, and only new markets, orders and forecasts.
+Cancelling, clearing, resolving, redeeming and withdrawing run while paused. Lifting a pause is the admin's; every
+other setting waits 72 hours or 7 days in a queue anyone can read and execute. On testnet both roles are the
+deployer's key; on mainnet the admin is a multisig.
+
+**What if a market cannot be decided?** It ends INVALID and pays YES holders the last cleared price and NO holders the
+rest. The last order sets that price, which we say openly; the design document explains why an average would be worse
+(it pays somebody for causing INVALID) and what limits it (a creator cannot build a market that must end INVALID).
+
+**Has it been audited?** No. We ran our own review, fixed what it found (a deadline that ignored an existing answer,
+market times not tied to the resolver, bonds locked by a count that never came) and list five limits that remain,
+each with a test. An external audit is the first item on the path to mainnet.
+
+**What stops vote buying in the court?** Not secrecy alone: a voter can show their own ballot. Bonds, the dispute
+round and the second vote's doubled bond do. A registry of voters is open work.
+
+**Why no AI judge for evidence?** Our Solana build has one, and its own standard lists what is wrong with it for real
+money: one judge run by the operator, no appeal, an operator that reads items first. Sealed forecasts need no judge.
 
 **Why Chainlink "round that was the latest at T"?** So that nobody chooses a convenient round. The contract checks the
 submitted round is at or before T and the next one is after it.
 
 **How expensive is the encrypted computation?** Measured in tests against the network's limit of 20,000,000 units per
-transaction: placing an order 3.2 to 6.9 million, sealing a batch 7.8 million, filling one order about 3.9 million,
+transaction: placing an order 3.2 to 6.9 million, sealing a batch 7.8 million, filling one order up to 4.3 million,
 which is why a transaction fills at most four orders.
